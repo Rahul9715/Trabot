@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from .config import MAX_OPEN_POSITIONS
 
 def calculate_unrealised_pnl(orders, ticks):
     total = 0.0
@@ -18,7 +17,7 @@ def calculate_unrealised_pnl(orders, ticks):
 def current_daily_pnl(state):
     return float(state.daily_realised_pnl) + calculate_unrealised_pnl(state.orders, state.ticks)
 
-def validate(signal, approval, ticks, orders, daily_pnl):
+def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1):
     if not approval:
         raise ValueError("No approved daily strategy.")
     expiry = datetime.fromisoformat(approval["expires_at"].replace("Z", "+00:00"))
@@ -26,7 +25,7 @@ def validate(signal, approval, ticks, orders, daily_pnl):
         raise ValueError("Strategy approval expired.")
     if signal.symbol.upper() not in [s.upper() for s in approval["symbols"]]:
         raise ValueError("Symbol not included in approved universe.")
-    if len([o for o in orders if o["status"] == "OPEN"]) >= MAX_OPEN_POSITIONS:
+    if len([o for o in orders if o["status"] == "OPEN"]) >= max_open_positions:
         raise ValueError("Maximum open positions reached.")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     todays_orders = [

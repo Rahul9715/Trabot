@@ -26,8 +26,12 @@ class Signal(BaseModel):
     evidence: dict = Field(default_factory=dict)
 
 class ResearchRequest(BaseModel):
-    market_context: str = Field(min_length=20, max_length=15000)
+    market_context: str = Field(default="Multi-asset research request.", min_length=1, max_length=15000)
     question: str = "Identify market regime, risks, sectors to watch and conditional trade setups. Do not invent prices or claim certainty."
+    asset_class: str = Field(default="both", max_length=40)
+    region: str = Field(default="", max_length=200)
+    instruments: str = Field(default="", max_length=1000)
+    horizon: str = Field(default="intraday", max_length=20)
 
 
 class CandidateDecision(BaseModel):
@@ -51,6 +55,19 @@ class Candidate(BaseModel):
     review_1: dict = Field(default_factory=dict)
     review_2: dict = Field(default_factory=dict)
 
+
+class BotModeUpdate(BaseModel):
+    mode: Literal["semi", "full"]
+    max_daily_loss: float | None = Field(default=None, gt=0)
+
+class ExecutionModeUpdate(BaseModel):
+    mode: Literal["PAPER", "LIVE_SELECTED"]
+
+class ConfigPatch(BaseModel):
+    starting_capital: float | None = Field(default=None, gt=0, le=1e8)
+    max_risk_per_trade: float | None = Field(default=None, gt=0, le=10000)
+    max_trades_per_day: int | None = Field(default=None, ge=1, le=20)
+    max_open_positions: int | None = Field(default=None, ge=1, le=10)
 
 class TradeUpdate(BaseModel):
     actual_entry: float | None = Field(default=None, gt=0)

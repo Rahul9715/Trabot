@@ -4,12 +4,12 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .schemas import Approval, Signal, ResearchRequest
+from .schemas import Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate, ExecutionModeUpdate
 from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
-from .config import (STARTING_CAPITAL, OPENAI_API_KEY, OPENAI_MODEL,
+from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
@@ -17,7 +17,7 @@ from .schemas import Candidate, CandidateDecision, TradeUpdate
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.0.0")
 init_audit()
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
 oauth_states = set()
 
@@ -98,7 +98,12 @@ def status():
         "daily_loss_lock": state.daily_loss_lock,
         "daily_pnl": round(current_daily_pnl(state), 2),
         "readiness": readiness(), "intelligence_status": state.intelligence_status,
-        "last_error": state.last_error
+        "last_error": state.last_error,
+        "execution_mode": state.execution_mode,
+        "operating_mode": state.operating_mode,
+        "ai_provider": "OpenAI" if OPENAI_API_KEY else None,
+        "ai_model": OPENAI_MODEL if OPENAI_API_KEY else None,
+        "web_search": AI_WEB_SEARCH_ENABLED,
     }
 
 @app.post("/api/bot")
@@ -141,6 +146,40 @@ def autonomy(c: AutonomyConfig):
     state.autonomous_mode = False
     record_event("AUTONOMY_DISABLED", {})
     return {"autonomous_mode": False, "message": "Autonomous mode disabled."}
+
+@app.post("/api/bot/mode")
+def set_bot_mode(m: BotModeUpdate):
+    state.reset_daily_counters_if_needed()
+    if m.mode == "full":
+        if not state.bot_enabled:
+            raise HTTPException(409, "Start the agent first.")
+        if m.max_daily_loss is None:
+            raise HTTPException(400, "Enter a daily loss limit for full autonomy.")
+        if state.daily_loss_lock:
+            raise HTTPException(409, "Daily loss lock is active. Reset it before enabling full autonomy.")
+        if not readiness()["ready"]:
+            raise HTTPException(409, "System is not READY. Update global intelligence and market feed first.")
+        state.operating_mode = "FULL"
+        state.autonomous_mode = True
+        state.autonomous_daily_loss_limit = float(m.max_daily_loss)
+        state.daily_loss_baseline = current_daily_pnl(state)
+        state.kill_switch = False
+        record_event("OPERATING_MODE_CHANGED", {"mode": "FULL", "max_daily_loss": float(m.max_daily_loss)})
+        return {"operating_mode": "FULL", "autonomous_mode": True, "max_daily_loss": state.autonomous_daily_loss_limit}
+    state.operating_mode = "SEMI"
+    state.autonomous_mode = False
+    record_event("OPERATING_MODE_CHANGED", {"mode": "SEMI"})
+    return {"operating_mode": "SEMI", "autonomous_mode": False}
+
+@app.post("/api/execution-mode")
+def set_execution_mode(m: ExecutionModeUpdate):
+    if m.mode == "LIVE_SELECTED":
+        state.execution_mode = "LIVE_SELECTED"
+        record_event("EXECUTION_MODE_SET", {"mode": "LIVE_SELECTED", "note": "Live orders remain HTTP 501"})
+        return {"execution_mode": "LIVE_SELECTED", "note": "Live order endpoint remains HTTP 501 in this development build."}
+    state.execution_mode = "PAPER"
+    record_event("EXECUTION_MODE_SET", {"mode": "PAPER"})
+    return {"execution_mode": "PAPER"}
 
 @app.post("/api/kill-switch")
 def kill():
@@ -232,15 +271,22 @@ def research(req: ResearchRequest):
     try:
         from openai import OpenAI
         client = OpenAI(api_key=OPENAI_API_KEY)
+        asset_label = {"both": "equities, commodities and currencies", "equities": "equities", "commodities": "commodities", "currencies": "currencies/FX"}.get(req.asset_class, req.asset_class)
+        scope_parts = [f"Asset class: {asset_label}"]
+        if req.region: scope_parts.append(f"Region/venues: {req.region}")
+        if req.instruments: scope_parts.append(f"Instruments: {req.instruments}")
+        scope_parts.append(f"Horizon: {req.horizon}")
+        scope = " | ".join(scope_parts)
+        user_prompt = f"Scope — {scope}\n\nQuestion: {req.question}\n\nMarket context (user supplied):\n{req.market_context}"
         response = client.responses.create(
             model=OPENAI_MODEL,
             tools=([{"type":"web_search"}] if AI_WEB_SEARCH_ENABLED else []),
             input=[
                 {"role":"system","content":"You are a cautious Indian-market research assistant. Separate verified facts from hypotheses. Never invent prices, FII/DII numbers, news, or probabilities. Highlight missing timestamps and data. Do not issue guaranteed-return claims."},
-                {"role":"user","content":f"Question: {req.question}\n\nMarket context (user supplied):\n{req.market_context}"}
+                {"role":"user","content":user_prompt}
             ]
         )
-        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "market_context": req.market_context, "response": response.output_text, "model": OPENAI_MODEL})
+        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "asset_class": req.asset_class, "region": req.region, "instruments": req.instruments, "horizon": req.horizon, "response": response.output_text, "model": OPENAI_MODEL})
         return {"research":response.output_text,"model":OPENAI_MODEL}
     except Exception as e:
         raise HTTPException(502, f"AI research request failed: {str(e)}")
@@ -267,7 +313,7 @@ def paper_order(s: Signal):
         if not readiness()["ready"]:
             raise HTTPException(403, "Bot is not READY; autonomous orders blocked.")
     try:
-        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state))
+        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         order={**s.model_dump(),"status":"OPEN","mode":"PAPER","risk":risk,
@@ -323,7 +369,7 @@ def account():
         state.autonomous_mode=False
         state.daily_loss_lock=True
         record_event("DAILY_LOSS_LOCK_TRIGGERED", {"daily_pnl": pnl, "baseline": state.daily_loss_baseline, "limit": loss_limit})
-    return {"starting_capital":STARTING_CAPITAL,"realised_pnl":state.daily_realised_pnl,
+    return {"starting_capital":state.cfg_starting_capital,"realised_pnl":state.daily_realised_pnl,
             "unrealised_pnl":round(pnl-state.daily_realised_pnl,2),"daily_pnl":round(pnl,2),
             "autonomous_loss_limit":loss_limit,"daily_loss_lock":state.daily_loss_lock,"daily_loss_baseline":state.daily_loss_baseline,"open_positions":sum(1 for o in state.orders if o["status"]=="OPEN"),
             "orders_today":len(state.orders),"mode":"PAPER"}
@@ -342,6 +388,56 @@ def reset_daily_lock():
     state.autonomous_mode = False
     return {"reset": True, "cumulative_daily_pnl": round(pnl, 2), "new_loss_allowance": state.autonomous_daily_loss_limit, "autonomy_reenabled": False}
 
+
+@app.get("/api/config")
+def get_config():
+    return {
+        "starting_capital": state.cfg_starting_capital,
+        "max_risk_per_trade": state.cfg_max_risk_per_trade,
+        "max_trades_per_day": state.cfg_max_trades_per_day,
+        "max_open_positions": state.cfg_max_open_positions,
+    }
+
+@app.patch("/api/config")
+def patch_config(c: ConfigPatch):
+    if c.starting_capital is not None:
+        state.cfg_starting_capital = c.starting_capital
+    if c.max_risk_per_trade is not None:
+        state.cfg_max_risk_per_trade = c.max_risk_per_trade
+    if c.max_trades_per_day is not None:
+        state.cfg_max_trades_per_day = c.max_trades_per_day
+    if c.max_open_positions is not None:
+        state.cfg_max_open_positions = c.max_open_positions
+    record_event("RUNTIME_CONFIG_UPDATED", {
+        "starting_capital": state.cfg_starting_capital,
+        "max_risk_per_trade": state.cfg_max_risk_per_trade,
+        "max_trades_per_day": state.cfg_max_trades_per_day,
+        "max_open_positions": state.cfg_max_open_positions,
+    })
+    return get_config()
+
+@app.post("/api/kill-switch/reset")
+def kill_switch_reset():
+    if not state.bot_enabled:
+        raise HTTPException(409, "Start the bot before releasing the kill switch.")
+    state.kill_switch = False
+    record_event("KILL_SWITCH_RELEASED", {"bot_enabled": state.bot_enabled})
+    return {"kill_switch": False, "message": "Kill switch released. Autonomous mode remains off until explicitly re-enabled."}
+
+@app.get("/api/candidates/export")
+def export_candidates():
+    import csv, io
+    from fastapi.responses import StreamingResponse
+    rows = list(state.candidates.values())
+    fields = ["candidate_id","symbol","side","entry","stop_loss","target","confidence",
+              "status","rationale","strategy_version","created_at"]
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    buf.seek(0)
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition":"attachment; filename=candidates.csv"})
 
 @app.post("/api/candidates")
 def create_candidate(c: Candidate):
@@ -409,7 +505,7 @@ async def upstox_sandbox_order(s: Signal):
     if UPSTOX_MODE != "sandbox":
         raise HTTPException(403,"Set UPSTOX_MODE=sandbox.")
     try:
-        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state))
+        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         import hashlib

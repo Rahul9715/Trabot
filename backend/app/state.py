@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, date
 from zoneinfo import ZoneInfo
+from .config import STARTING_CAPITAL, MAX_RISK_PER_TRADE, MAX_TRADES_PER_DAY, MAX_OPEN_POSITIONS
 
 class RuntimeState:
     def __init__(self):
@@ -22,6 +23,13 @@ class RuntimeState:
         self.intelligence_updated_at = None
         self.intelligence_status = "NOT_REFRESHED"
         self.last_error = None
+        self.execution_mode = "PAPER"   # "PAPER" | "LIVE_SELECTED"
+        self.operating_mode = "SEMI"    # "SEMI" | "FULL"
+        # Runtime-mutable config — overridable via /api/config without restart
+        self.cfg_starting_capital: float = STARTING_CAPITAL
+        self.cfg_max_risk_per_trade: float = MAX_RISK_PER_TRADE
+        self.cfg_max_trades_per_day: int = MAX_TRADES_PER_DAY
+        self.cfg_max_open_positions: int = MAX_OPEN_POSITIONS
 
     def tick(self, symbol: str, data: dict):
         self.ticks[symbol] = data
