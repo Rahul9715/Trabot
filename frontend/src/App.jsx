@@ -1,12 +1,14 @@
 import React,{useEffect,useState,useMemo} from 'react';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
+import OptionsPanel from './OptionsPanel.jsx';
 
 const API='http://127.0.0.1:8000';
 const TABS=[
   {id:'dashboard',label:'Dashboard'},
   {id:'trades',label:'Trades'},
   {id:'suggestions',label:'Suggested Trades'},
+  {id:'options',label:'Options'},
   {id:'audit',label:'Audit Ledger'},
 ];
 const STRATEGIES=[
@@ -641,6 +643,8 @@ export default function App(){
         </tr>):<tr><td colSpan="10">No candidates match current filters. {!status.strategy_enabled&&'Enable the strategy engine on the Dashboard to auto-generate candidates.'}</td></tr>}</tbody></table>
       </section>
     </>}
+
+    {tab==='options'&&<OptionsPanel api={API}/>}
 
     {/* ── AUDIT TAB ── */}
     {tab==='audit'&&<>

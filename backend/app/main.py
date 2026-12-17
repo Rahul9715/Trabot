@@ -22,10 +22,16 @@ import asyncio as _asyncio
 @asynccontextmanager
 async def _lifespan(app):
     from .strategy import run_strategies
+    from .options.engine import background_tick as options_background_tick
     async def _loop():
         while True:
             try:
                 run_strategies()
+            except Exception:
+                pass
+            try:
+                # Options strategies (paper only); network reads run off the event loop.
+                await _asyncio.to_thread(options_background_tick)
             except Exception:
                 pass
             await _asyncio.sleep(1)
@@ -35,6 +41,8 @@ async def _lifespan(app):
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan)
 init_audit()
+from .options.api import router as options_router
+app.include_router(options_router)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
 oauth_states = set()
