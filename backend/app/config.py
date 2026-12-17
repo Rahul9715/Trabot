@@ -3,13 +3,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_MODE = os.getenv("APP_MODE", "paper").lower()
-STARTING_CAPITAL = float(os.getenv("STARTING_CAPITAL", "50000"))
-MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "50"))
-MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY", "2"))
-MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", "1"))
+STARTING_CAPITAL = float(os.getenv("STARTING_CAPITAL", "50000"))    # ₹50k, per Rahul 2026-12-17
+MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "500"))  # 1% of ₹50k
+MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY", "5"))
+MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", "2"))
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
 
 UPSTOX_CLIENT_ID = os.getenv("UPSTOX_CLIENT_ID", "")
 UPSTOX_CLIENT_SECRET = os.getenv("UPSTOX_CLIENT_SECRET", "")
