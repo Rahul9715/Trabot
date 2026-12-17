@@ -156,16 +156,47 @@ def _ticks():
 
 def test_validate_applies_stricter_dashboard_per_trade_limit():
     limits = {"max_risk_per_trade": 30, "max_trades_per_day": 10, "max_daily_loss": 500}
-    assert validate(_signal(30), _approval(), _ticks(), [], 0, limits) == 30
+    assert validate(_signal(30), _approval(), _ticks(), [], 0, limits=limits) == 30
     with pytest.raises(ValueError, match="per-trade limit"):
-        validate(_signal(31), _approval(), _ticks(), [], 0, limits)
+        validate(_signal(31), _approval(), _ticks(), [], 0, limits=limits)
 
 
 def test_validate_applies_dashboard_trade_count_and_daily_loss():
     limits = {"max_risk_per_trade": 100, "max_trades_per_day": 1, "max_daily_loss": 50}
     done = [{"status": "CLOSED", "created_at": datetime.now(timezone.utc).isoformat()}]
     with pytest.raises(ValueError, match="trade count"):
-        validate(_signal(1), _approval(), _ticks(), done, 0, limits)
+        validate(_signal(1), _approval(), _ticks(), done, 0, limits=limits)
     limits["max_trades_per_day"] = 5
     with pytest.raises(ValueError, match="Daily loss"):
-        validate(_signal(1), _approval(), _ticks(), [], -50, limits)
+        validate(_signal(1), _approval(), _ticks(), [], -50, limits=limits)
+
+
+def test_config_patch_uses_same_ceilings_and_audit(client):
+    r = client.patch("/api/config", json={"max_risk_per_trade": 5000})
+    assert r.status_code == 422
+    assert main.state.risk_limits["max_risk_per_trade"] == 50.0
+    r = client.patch("/api/config", json={"max_risk_per_trade": 80, "max_daily_loss": 200, "max_open_positions": 2})
+    assert r.status_code == 200
+    assert r.json()["max_risk_per_trade"] == 80.0
+    assert main.state.cfg_max_open_positions == 2
+    assert "RISK_LIMITS_UPDATED" in event_types()
+    main.state.cfg_max_open_positions = 1
+
+
+def test_legacy_live_selected_goes_through_real_mode_gates(client):
+    r = client.post("/api/execution-mode", json={"mode": "LIVE_SELECTED"})
+    assert r.status_code == 400
+    r = client.post("/api/execution-mode", json={"mode": "LIVE_SELECTED", "confirmation": REAL_MODE_CONFIRMATION})
+    assert r.status_code == 409
+    assert main.state.execution_mode == "PAPER"
+
+
+def test_bot_mode_full_cannot_exceed_daily_cap(client, monkeypatch):
+    main.state.bot_enabled = True
+    monkeypatch.setattr(main, "readiness", lambda: {"ready": True})
+    assert client.post("/api/bot/mode", json={"mode": "full", "max_daily_loss": 1000}).status_code == 400
+    r = client.post("/api/bot/mode", json={"mode": "full", "max_daily_loss": 80})
+    assert r.status_code == 200
+    assert main.state.operating_mode == "FULL"
+    assert client.post("/api/bot/mode", json={"mode": "semi"}).json()["operating_mode"] == "SEMI"
+    assert main.state.autonomous_mode is False

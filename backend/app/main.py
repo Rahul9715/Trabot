@@ -3,13 +3,13 @@ from datetime import datetime, timezone, date, timedelta
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
-from .schemas import Approval, Signal, ResearchRequest
+from pydantic import BaseModel, Field, ValidationError
+from .schemas import Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate
 from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
-from .config import (STARTING_CAPITAL, OPENAI_API_KEY, OPENAI_MODEL,
+from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
@@ -20,7 +20,7 @@ from .config import (MAX_RISK_PER_TRADE_CEILING, MAX_TRADES_PER_DAY_CEILING,
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.0.0")
 init_audit()
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
 oauth_states = set()
 
@@ -128,7 +128,11 @@ def status():
         "daily_loss_lock": state.daily_loss_lock,
         "daily_pnl": round(current_daily_pnl(state), 2),
         "readiness": readiness(), "intelligence_status": state.intelligence_status,
-        "last_error": state.last_error
+        "last_error": state.last_error,
+        "operating_mode": state.operating_mode,
+        "ai_provider": "OpenAI" if OPENAI_API_KEY else None,
+        "ai_model": OPENAI_MODEL if OPENAI_API_KEY else None,
+        "web_search": AI_WEB_SEARCH_ENABLED,
     }
 
 @app.post("/api/bot")
@@ -191,7 +195,7 @@ def get_settings():
         "ceilings": {"max_risk_per_trade": MAX_RISK_PER_TRADE_CEILING,
                      "max_trades_per_day": MAX_TRADES_PER_DAY_CEILING,
                      "max_daily_loss": MAX_DAILY_LOSS_CEILING},
-        "starting_capital": STARTING_CAPITAL,
+        "starting_capital": state.cfg_starting_capital,
         "trading_mode": state.trading_mode,
         "execution_mode": state.execution_mode,
         "real_mode": {"gates_pass": not blockers, "blockers": blockers,
@@ -203,6 +207,12 @@ def get_settings():
 @app.put("/api/settings/risk-limits")
 def update_risk_limits(u: RiskLimitsUpdate):
     state.reset_daily_counters_if_needed()
+    apply_risk_limits(u)
+    return {"risk_limits": state.risk_limits, "message": "Risk limits updated."}
+
+
+def apply_risk_limits(u: RiskLimitsUpdate):
+    """Single validated path for changing risk limits (settings and /api/config)."""
     before = dict(state.risk_limits)
     after = {"max_risk_per_trade": float(u.max_risk_per_trade),
              "max_trades_per_day": int(u.max_trades_per_day),
@@ -216,7 +226,6 @@ def update_risk_limits(u: RiskLimitsUpdate):
     state.risk_limits = after
     if state.autonomous_mode and state.autonomous_daily_loss_limit is not None:
         state.autonomous_daily_loss_limit = min(state.autonomous_daily_loss_limit, after["max_daily_loss"])
-    return {"risk_limits": state.risk_limits, "message": "Risk limits updated."}
 
 
 @app.post("/api/trading-mode")
@@ -255,6 +264,22 @@ def set_execution_mode(c: ExecutionModeChange):
     return {"execution_mode": "REAL", "live_execution_implemented": LIVE_EXECUTION_IMPLEMENTED,
             "message": "Real-money mode selected, but live order execution is not implemented in this build. No orders will be placed until you switch back to paper."}
 
+
+@app.post("/api/bot/mode")
+def set_bot_mode(m: BotModeUpdate):
+    """Operating-mode selector (semi / full). Same gates as /api/trading-mode."""
+    state.reset_daily_counters_if_needed()
+    if m.mode == "full":
+        enable_autonomy(m.max_daily_loss)
+        record_event("TRADING_MODE_CHANGED", {"from": "SEMI_AUTO", "to": "FULL_AUTO", "via": "bot_mode",
+                                              "daily_loss_limit": state.autonomous_daily_loss_limit})
+        return {"operating_mode": "FULL", "autonomous_mode": True, "max_daily_loss": state.autonomous_daily_loss_limit}
+    was = state.trading_mode
+    state.autonomous_mode = False
+    record_event("AUTONOMY_DISABLED", {"via": "bot_mode"})
+    if was != "SEMI_AUTO":
+        record_event("TRADING_MODE_CHANGED", {"from": was, "to": "SEMI_AUTO", "via": "bot_mode"})
+    return {"operating_mode": "SEMI", "autonomous_mode": False}
 
 @app.post("/api/kill-switch")
 def kill():
@@ -347,15 +372,22 @@ def research(req: ResearchRequest):
     try:
         from openai import OpenAI
         client = OpenAI(api_key=OPENAI_API_KEY)
+        asset_label = {"both": "equities, commodities and currencies", "equities": "equities", "commodities": "commodities", "currencies": "currencies/FX"}.get(req.asset_class, req.asset_class)
+        scope_parts = [f"Asset class: {asset_label}"]
+        if req.region: scope_parts.append(f"Region/venues: {req.region}")
+        if req.instruments: scope_parts.append(f"Instruments: {req.instruments}")
+        scope_parts.append(f"Horizon: {req.horizon}")
+        scope = " | ".join(scope_parts)
+        user_prompt = f"Scope — {scope}\n\nQuestion: {req.question}\n\nMarket context (user supplied):\n{req.market_context}"
         response = client.responses.create(
             model=OPENAI_MODEL,
             tools=([{"type":"web_search"}] if AI_WEB_SEARCH_ENABLED else []),
             input=[
                 {"role":"system","content":"You are a cautious Indian-market research assistant. Separate verified facts from hypotheses. Never invent prices, FII/DII numbers, news, or probabilities. Highlight missing timestamps and data. Do not issue guaranteed-return claims."},
-                {"role":"user","content":f"Question: {req.question}\n\nMarket context (user supplied):\n{req.market_context}"}
+                {"role":"user","content":user_prompt}
             ]
         )
-        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "market_context": req.market_context, "response": response.output_text, "model": OPENAI_MODEL})
+        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "asset_class": req.asset_class, "region": req.region, "instruments": req.instruments, "horizon": req.horizon, "response": response.output_text, "model": OPENAI_MODEL})
         return {"research":response.output_text,"model":OPENAI_MODEL}
     except Exception as e:
         raise HTTPException(502, f"AI research request failed: {str(e)}")
@@ -384,7 +416,7 @@ def paper_order(s: Signal):
         if not readiness()["ready"]:
             raise HTTPException(403, "Bot is not READY; autonomous orders blocked.")
     try:
-        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.risk_limits)
+        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions,state.risk_limits)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         order={**s.model_dump(),"status":"OPEN","mode":"PAPER","risk":risk,
@@ -440,7 +472,7 @@ def account():
         state.autonomous_mode=False
         state.daily_loss_lock=True
         record_event("DAILY_LOSS_LOCK_TRIGGERED", {"daily_pnl": pnl, "baseline": state.daily_loss_baseline, "limit": loss_limit})
-    return {"starting_capital":STARTING_CAPITAL,"realised_pnl":state.daily_realised_pnl,
+    return {"starting_capital":state.cfg_starting_capital,"realised_pnl":state.daily_realised_pnl,
             "unrealised_pnl":round(pnl-state.daily_realised_pnl,2),"daily_pnl":round(pnl,2),
             "autonomous_loss_limit":loss_limit,"daily_loss_lock":state.daily_loss_lock,"daily_loss_baseline":state.daily_loss_baseline,"open_positions":sum(1 for o in state.orders if o["status"]=="OPEN"),
             "orders_today":len(state.orders),"mode":state.execution_mode,
@@ -460,6 +492,68 @@ def reset_daily_lock():
     state.autonomous_mode = False
     return {"reset": True, "cumulative_daily_pnl": round(pnl, 2), "new_loss_allowance": state.autonomous_daily_loss_limit, "autonomy_reenabled": False}
 
+
+@app.get("/api/config")
+def get_config():
+    return {
+        "starting_capital": state.cfg_starting_capital,
+        "max_risk_per_trade": state.cfg_max_risk_per_trade,
+        "max_trades_per_day": state.cfg_max_trades_per_day,
+        "max_daily_loss": state.risk_limits["max_daily_loss"],
+        "max_open_positions": state.cfg_max_open_positions,
+        "ceilings": {"max_risk_per_trade": MAX_RISK_PER_TRADE_CEILING,
+                     "max_trades_per_day": MAX_TRADES_PER_DAY_CEILING,
+                     "max_daily_loss": MAX_DAILY_LOSS_CEILING},
+    }
+
+@app.patch("/api/config")
+def patch_config(c: ConfigPatch):
+    state.reset_daily_counters_if_needed()
+    if any(v is not None for v in (c.max_risk_per_trade, c.max_trades_per_day, c.max_daily_loss)):
+        merged = {**state.risk_limits, **{k: v for k, v in {
+            "max_risk_per_trade": c.max_risk_per_trade,
+            "max_trades_per_day": c.max_trades_per_day,
+            "max_daily_loss": c.max_daily_loss}.items() if v is not None}}
+        try:
+            limits = RiskLimitsUpdate(**merged)
+        except ValidationError as e:
+            raise HTTPException(422, "; ".join(err["msg"].replace("Value error, ", "") for err in e.errors()))
+        apply_risk_limits(limits)
+    if c.starting_capital is not None:
+        state.cfg_starting_capital = c.starting_capital
+    if c.max_open_positions is not None:
+        state.cfg_max_open_positions = c.max_open_positions
+    record_event("RUNTIME_CONFIG_UPDATED", {
+        "starting_capital": state.cfg_starting_capital,
+        "max_risk_per_trade": state.cfg_max_risk_per_trade,
+        "max_trades_per_day": state.cfg_max_trades_per_day,
+        "max_daily_loss": state.risk_limits["max_daily_loss"],
+        "max_open_positions": state.cfg_max_open_positions,
+    })
+    return get_config()
+
+@app.post("/api/kill-switch/reset")
+def kill_switch_reset():
+    if not state.bot_enabled:
+        raise HTTPException(409, "Start the bot before releasing the kill switch.")
+    state.kill_switch = False
+    record_event("KILL_SWITCH_RELEASED", {"bot_enabled": state.bot_enabled})
+    return {"kill_switch": False, "message": "Kill switch released. Autonomous mode remains off until explicitly re-enabled."}
+
+@app.get("/api/candidates/export")
+def export_candidates():
+    import csv, io
+    from fastapi.responses import StreamingResponse
+    rows = list(state.candidates.values())
+    fields = ["candidate_id","symbol","side","entry","stop_loss","target","confidence",
+              "status","rationale","strategy_version","created_at"]
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(rows)
+    buf.seek(0)
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition":"attachment; filename=candidates.csv"})
 
 @app.post("/api/candidates")
 def create_candidate(c: Candidate):
@@ -527,7 +621,7 @@ async def upstox_sandbox_order(s: Signal):
     if UPSTOX_MODE != "sandbox":
         raise HTTPException(403,"Set UPSTOX_MODE=sandbox.")
     try:
-        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.risk_limits)
+        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions,state.risk_limits)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         import hashlib
