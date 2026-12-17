@@ -117,7 +117,7 @@ export default function App(){
     {notice&&<div className="notice">{notice}</div>}
     {execMode==='REAL'&&<div className="error"><AlertTriangle size={16}/>Real-money mode is selected, but live order execution is not implemented in this build. No orders (paper or real) will be placed until you switch back to Paper.</div>}
     <section className="stats">
-      <Metric title="Starting capital" value={'₹'+(account.starting_capital||20000).toLocaleString('en-IN')}/>
+      <Metric title="Starting capital" value={'₹'+(account.starting_capital||50000).toLocaleString('en-IN')}/>
       <Metric title="Daily P&L (incl. open)" value={'₹'+(account.daily_pnl||0).toLocaleString('en-IN')}/>
       <Metric title="Open positions" value={account.open_positions??0}/>
       <Metric title="Daily orders" value={account.orders_today??0}/>

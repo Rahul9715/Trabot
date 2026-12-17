@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_MODE = os.getenv("APP_MODE", "paper").lower()
-STARTING_CAPITAL = float(os.getenv("STARTING_CAPITAL", "20000"))
+STARTING_CAPITAL = float(os.getenv("STARTING_CAPITAL", "50000"))
 MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", "50"))
 MAX_TRADES_PER_DAY = int(os.getenv("MAX_TRADES_PER_DAY", "2"))
 MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "100"))

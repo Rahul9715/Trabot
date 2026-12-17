@@ -38,7 +38,7 @@ def test_defaults_are_paper_and_semi_auto(client):
     assert body["execution_mode"] == "PAPER"
     assert body["trading_mode"] == "SEMI_AUTO"
     assert body["risk_limits"] == {"max_risk_per_trade": 50.0, "max_trades_per_day": 2, "max_daily_loss": 100.0}
-    assert body["starting_capital"] == 20000
+    assert body["starting_capital"] == 50000
     assert body["real_mode"]["live_execution_implemented"] is False
 
 
