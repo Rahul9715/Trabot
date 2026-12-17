@@ -1,0 +1,4 @@
+# Extra packages for offline strategy research (app/research, scripts/run_strategy_research.py).
+pandas>=2.2
+numpy>=1.26
+openpyxl>=3.1  # only needed to read .xlsx bar files
