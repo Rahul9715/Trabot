@@ -94,3 +94,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .modal-close{background:transparent;padding:4px;border:1px solid var(--border)}
 .modal-input{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:12px;font-size:15px;width:100%;margin:12px 0;letter-spacing:2px;font-family:monospace}
 .modal-actions{margin-top:4px;justify-content:flex-end}
+.pill.red{background:#451c27;border-color:#9f303d;color:#ffc0c5}
+:root[data-theme="light"] .pill.red{background:#fff0f1;border-color:#f0b4ba;color:#9b1c2a}
+.modal .error ul{margin:6px 0 0;padding-left:18px}

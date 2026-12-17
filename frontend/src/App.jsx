@@ -27,6 +27,7 @@ export default function App(){
   const [theme,setTheme]=useState(()=>localStorage.getItem('nse-theme')||'dark');
   const [cfg,setCfg]=useState({});
   const [cfgEdit,setCfgEdit]=useState({});
+  const [settings,setSettings]=useState(null);
 
   // Execution mode
   const [execMode,setExecMode]=useState('PAPER');
@@ -34,7 +35,6 @@ export default function App(){
   const [liveConfirm,setLiveConfirm]=useState('');
 
   // Operating mode
-  const [operMode,setOperMode]=useState('semi');
   const [fullLossLimit,setFullLossLimit]=useState('');
 
   // Multi-asset research
@@ -60,7 +60,16 @@ export default function App(){
 
   async function call(path,method='GET',body){
     const r=await fetch(API+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-    const j=await r.json();if(!r.ok) throw Error(j.detail||'Request failed');return j;
+    const j=await r.json();
+    if(!r.ok){
+      const d=j.detail;
+      let msg='Request failed';
+      if(typeof d==='string') msg=d;
+      else if(Array.isArray(d)) msg=d.map(x=>x.msg?.replace(/^Value error, /,'')||String(x)).join(' ');
+      else if(d&&typeof d==='object') msg=[d.message,...(d.blockers||[])].filter(Boolean).join(' ');
+      throw Error(msg);
+    }
+    return j;
   }
   async function refresh(){
     try{
@@ -72,7 +81,7 @@ export default function App(){
       setResearch(i.brief||'');setAudit(ev||[]);setCandidates(cs||[]);
       setAuto(!!s.autonomous_mode);
       setExecMode(s.execution_mode||'PAPER');
-      setOperMode(s.operating_mode==='FULL'?'full':'semi');
+      call('/api/settings').then(setSettings).catch(()=>{});
       setError('');
     }catch(e){setError('Backend not reachable. Start FastAPI on port 8000.')}
   }
@@ -131,22 +140,23 @@ export default function App(){
       if(cfgEdit.starting_capital!=null) payload.starting_capital=Number(cfgEdit.starting_capital);
       if(cfgEdit.max_risk_per_trade!=null) payload.max_risk_per_trade=Number(cfgEdit.max_risk_per_trade);
       if(cfgEdit.max_trades_per_day!=null) payload.max_trades_per_day=parseInt(cfgEdit.max_trades_per_day);
+      if(cfgEdit.max_daily_loss!=null) payload.max_daily_loss=Number(cfgEdit.max_daily_loss);
       if(cfgEdit.max_open_positions!=null) payload.max_open_positions=parseInt(cfgEdit.max_open_positions);
       const updated=await call('/api/config','PATCH',payload);
       setCfg(updated);setCfgEdit(updated);
-      setNotice('Configuration updated. Max open positions enforced immediately; other values update display and defaults.');
+      setNotice('Configuration updated. Risk limits are enforced immediately on every new order.');
       await refresh();
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   function resetConfigEdit(){setCfgEdit({...cfg});}
 
-  async function applyOperatingMode(){
-    setError('');setNotice('');
+  async function applyOperatingMode(mode){
+    setError('');setNotice('');setBusy(true);
     try{
-      await call('/api/bot/mode','POST',{mode:operMode,max_daily_loss:operMode==='full'?Number(fullLossLimit):null});
-      setNotice(operMode==='full'?'Full autonomy enabled within daily loss limit.':'Semi-autonomous mode active. Each signal requires human approval.');
+      const r=await call('/api/bot/mode','POST',{mode,max_daily_loss:mode==='full'&&fullLossLimit?Number(fullLossLimit):null});
+      setNotice(mode==='full'?`Full autonomy enabled within a ₹${r.max_daily_loss} daily loss allowance.`:'Semi-autonomous mode active. Each signal requires human approval.');
       await refresh();
-    }catch(e){setError(e.message)}
+    }catch(e){setError(e.message)}finally{setBusy(false)}
   }
 
   async function switchToPaper(){
@@ -154,11 +164,10 @@ export default function App(){
     catch(e){setError(e.message)}
   }
   async function confirmLiveMode(){
-    if(liveConfirm!=='I AGREEE'){setError('Type exactly: I AGREEE (three E\'s)');return;}
     try{
-      await call('/api/execution-mode','POST',{mode:'LIVE_SELECTED'});
-      setExecMode('LIVE_SELECTED');setLiveModeModal(false);setLiveConfirm('');
-      setNotice('Live mode selected. Live orders remain HTTP 501 in this build — no real execution.');
+      const r=await call('/api/execution-mode','POST',{mode:'REAL',confirmation:liveConfirm});
+      setExecMode('REAL');setLiveModeModal(false);setLiveConfirm('');
+      setNotice(r.message);
       await refresh();
     }catch(e){setError(e.message)}
   }
@@ -205,6 +214,9 @@ export default function App(){
     return true;
   }),[audit,afText,afType,afDate]);
 
+  const realGate=settings?.real_mode||{};
+  const dailyCap=settings?.risk_limits?.max_daily_loss;
+  const opMode=status.operating_mode||'SEMI';
   const auditEventTypes=[...new Set(audit.map(e=>e.event_type))].sort();
 
   return <div className="shell">
@@ -215,11 +227,12 @@ export default function App(){
           <b>Switch to Live / Real money mode?</b>
           <button className="modal-close secondary" onClick={()=>{setLiveModeModal(false);setLiveConfirm('')}}><X size={16}/></button>
         </div>
-        <p className="muted">Live order execution remains <b>HTTP 501</b> in this development build. Selecting this mode is a UI preference only and does not enable real order placement.</p>
-        <p className="muted small">To confirm, type <b>I AGREEE</b> exactly (three E's):</p>
-        <input className="modal-input" value={liveConfirm} onChange={e=>setLiveConfirm(e.target.value)} placeholder="I AGREEE" autoFocus/>
+        {!realGate.gates_pass&&<div className="error"><AlertTriangle size={16}/><div><b>Real money is blocked by safety gates:</b><ul>{(realGate.blockers||['Checking…']).map(b=><li key={b}>{b}</li>)}</ul></div></div>}
+        <p className="muted">Live order execution is <b>not implemented</b> in this development build (HTTP 501). Even when the gates pass, selecting Real places no real orders, and paper orders are paused until you switch back to Paper.</p>
+        <p className="muted small">To confirm, type <b>{realGate.confirmation_phrase}</b> exactly:</p>
+        <input className="modal-input" value={liveConfirm} onChange={e=>setLiveConfirm(e.target.value)} placeholder={realGate.confirmation_phrase} disabled={!realGate.gates_pass} autoFocus/>
         <div className="actions modal-actions">
-          <button className="danger" onClick={confirmLiveMode} disabled={liveConfirm!=='I AGREEE'}>Confirm live selection</button>
+          <button className="danger" onClick={confirmLiveMode} disabled={!realGate.gates_pass||liveConfirm.trim()!==realGate.confirmation_phrase}>Confirm real money</button>
           <button className="secondary" onClick={()=>{setLiveModeModal(false);setLiveConfirm('')}}>Cancel</button>
         </div>
       </div>
@@ -235,20 +248,22 @@ export default function App(){
         <div className="exec-switch">
           <span className="exec-label">Mode</span>
           <button className={`exec-btn${execMode==='PAPER'?' active':''}`} onClick={switchToPaper}>Paper money</button>
-          <button className={`exec-btn exec-btn-live${execMode==='LIVE_SELECTED'?' active':''}`} onClick={()=>setLiveModeModal(true)}>Real money</button>
+          <button className={`exec-btn exec-btn-live${execMode==='REAL'?' active':''}`} onClick={()=>setLiveModeModal(true)}>Real money</button>
         </div>
         <button className="secondary" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?'☀ Light mode':'☾ Dark mode'}</button>
-        <span className="pill green">LIVE ORDERS DISABLED</span>
+        <span className={'pill '+(execMode==='REAL'?'red':'green')}>{execMode==='REAL'?'REAL SELECTED · LIVE EXECUTION NOT AVAILABLE':'LIVE ORDERS DISABLED'}</span>
         <span className={'pill '+(ready?'green':'amber')}>{status.readiness?.status||'CHECKS PENDING'}</span>
       </div>
     </header>
+
+    {execMode==='REAL'&&<div className="error"><AlertTriangle size={16}/>Real-money mode is selected, but live order execution is not implemented in this build. No orders (paper or real) will be placed until you switch back to Paper money.</div>}
 
     <nav className="tab-bar">
       {TABS.map(t=><button key={t.id} className={`tab-btn${tab===t.id?' active':''}`} onClick={()=>{setTab(t.id);setError('');setNotice('')}}>{t.label}{t.id==='suggestions'&&pendingCandidates.length>0?` (${pendingCandidates.length})`:''}</button>)}
     </nav>
 
     <section className="stats">
-      <Metric title="Starting capital" value={'₹'+(account.starting_capital||10000).toLocaleString('en-IN')}/>
+      <Metric title="Starting capital" value={'₹'+(account.starting_capital||50000).toLocaleString('en-IN')}/>
       <Metric title="Daily P&L (incl. open)" value={'₹'+(account.daily_pnl||0).toLocaleString('en-IN')}/>
       <Metric title="Open positions" value={account.open_positions??0}/>
       <Metric title="Daily orders" value={account.orders_today??0}/>
@@ -273,22 +288,17 @@ export default function App(){
             <b>Operating mode</b>
             <p className="muted">Semi-autonomous: each signal requires human approval. Full autonomy: agent executes within daily loss limit (paper permission only).</p>
           </div>
-          <select className="mode-select" value={operMode} onChange={e=>setOperMode(e.target.value)}>
-            <option value="semi">Semi-autonomous · human approves</option>
-            <option value="full">Full autonomy · paper permission</option>
-          </select>
-        </div>
-        {operMode==='full'&&<div className="autonomy-form" style={{marginTop:12}}>
-          <label>Daily loss limit for full autonomy (₹)
-            <input type="number" min="1" step="1" value={fullLossLimit} onChange={e=>setFullLossLimit(e.target.value)} placeholder="Enter session limit"/>
-          </label>
-          <div className="actions">
-            <button onClick={applyOperatingMode} disabled={busy||!status.bot_enabled||!ready||!fullLossLimit||Number(fullLossLimit)<=0}>Apply full-autonomy limit</button>
+          <div className="exec-switch">
+            <button className={`exec-btn${opMode==='SEMI'?' active':''}`} disabled={busy||opMode==='SEMI'} onClick={()=>applyOperatingMode('semi')}>Semi-autonomous</button>
+            <button className={`exec-btn${opMode==='FULL'?' active':''}`} disabled={busy||opMode==='FULL'||!status.bot_enabled||!ready} onClick={()=>applyOperatingMode('full')}>Full autonomy</button>
           </div>
-        </div>}
-        {operMode==='semi'&&<div className="actions" style={{marginTop:12}}>
-          <button className="secondary" onClick={applyOperatingMode} disabled={busy||!status.bot_enabled}>Apply semi-autonomous mode</button>
-        </div>}
+        </div>
+        <div className="autonomy-form" style={{marginTop:12}}>
+          <label>Full-autonomy loss allowance (₹, optional)
+            <input type="number" min="1" step="1" max={dailyCap} value={fullLossLimit} onChange={e=>setFullLossLimit(e.target.value)} placeholder={dailyCap?`Defaults to daily loss cap ₹${dailyCap}`:'Defaults to daily loss cap'}/>
+          </label>
+          <p className="muted small">{opMode==='FULL'?`Full autonomy is ON (allowance ₹${status.autonomous_daily_loss_limit}).`:(!status.bot_enabled||!ready)?'Full autonomy needs the agent ON and READY.':'One click switches modes. The allowance cannot exceed your daily loss cap.'}</p>
+        </div>
         <div className="readiness">
           <div className={'ready-dot '+(ready?'on':'')}></div>
           <div><b>System status: {ready?'READY':status.bot_enabled?'CHECKS PENDING':'STOPPED'}</b>
@@ -412,18 +422,22 @@ export default function App(){
           </div>
           <div className="config-field">
             <label>Max risk per trade (₹)</label>
-            <input type="number" min="1" step="1" value={cfgEdit.max_risk_per_trade||''} onChange={e=>setCfgEdit(p=>({...p,max_risk_per_trade:e.target.value}))}/>
+            <input type="number" min="1" step="1" max={cfg.ceilings?.max_risk_per_trade} value={cfgEdit.max_risk_per_trade||''} onChange={e=>setCfgEdit(p=>({...p,max_risk_per_trade:e.target.value}))}/>
           </div>
           <div className="config-field">
             <label>Max trades per day</label>
-            <input type="number" min="1" step="1" max="20" value={cfgEdit.max_trades_per_day||''} onChange={e=>setCfgEdit(p=>({...p,max_trades_per_day:e.target.value}))}/>
+            <input type="number" min="1" step="1" max={cfg.ceilings?.max_trades_per_day} value={cfgEdit.max_trades_per_day||''} onChange={e=>setCfgEdit(p=>({...p,max_trades_per_day:e.target.value}))}/>
+          </div>
+          <div className="config-field">
+            <label>Daily loss cap (₹)</label>
+            <input type="number" min="1" step="1" max={cfg.ceilings?.max_daily_loss} value={cfgEdit.max_daily_loss||''} onChange={e=>setCfgEdit(p=>({...p,max_daily_loss:e.target.value}))}/>
           </div>
           <div className="config-field">
             <label>Max open positions</label>
             <input type="number" min="1" step="1" max="10" value={cfgEdit.max_open_positions||''} onChange={e=>setCfgEdit(p=>({...p,max_open_positions:e.target.value}))}/>
           </div>
         </div>
-        <p className="config-hint">Max open positions is enforced immediately in trade validation. Other fields update display and serve as reference for approval defaults. Approval schema constraints still apply per AGENTS.md safety policy.</p>
+        <p className="config-hint">Risk per trade, trades per day, daily loss cap and max open positions are enforced on every new order (the stricter of these and the daily strategy approval applies). The server rejects values above its ceilings (₹{cfg.ceilings?.max_risk_per_trade??'—'} per trade, {cfg.ceilings?.max_trades_per_day??'—'} trades/day, ₹{cfg.ceilings?.max_daily_loss??'—'} daily loss; set in .env). In full autonomy limits can only be tightened. Every change is recorded in the audit ledger.</p>
       </section>
     </>}
 

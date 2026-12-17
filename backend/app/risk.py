@@ -17,7 +17,18 @@ def calculate_unrealised_pnl(orders, ticks):
 def current_daily_pnl(state):
     return float(state.daily_realised_pnl) + calculate_unrealised_pnl(state.orders, state.ticks)
 
-def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1):
+def effective_limits(approval, limits=None):
+    """Stricter of the daily strategy approval and the dashboard risk limits."""
+    eff = {"max_risk_per_trade": float(approval["max_risk_per_trade"]),
+           "max_trades": int(approval["max_trades"]),
+           "max_daily_loss": float(approval["max_daily_loss"])}
+    if limits:
+        eff["max_risk_per_trade"] = min(eff["max_risk_per_trade"], float(limits["max_risk_per_trade"]))
+        eff["max_trades"] = min(eff["max_trades"], int(limits["max_trades_per_day"]))
+        eff["max_daily_loss"] = min(eff["max_daily_loss"], float(limits["max_daily_loss"]))
+    return eff
+
+def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1, limits=None):
     if not approval:
         raise ValueError("No approved daily strategy.")
     expiry = datetime.fromisoformat(approval["expires_at"].replace("Z", "+00:00"))
@@ -25,6 +36,7 @@ def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1):
         raise ValueError("Strategy approval expired.")
     if signal.symbol.upper() not in [s.upper() for s in approval["symbols"]]:
         raise ValueError("Symbol not included in approved universe.")
+    eff = effective_limits(approval, limits)
     if len([o for o in orders if o["status"] == "OPEN"]) >= max_open_positions:
         raise ValueError("Maximum open positions reached.")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -32,9 +44,9 @@ def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1):
         o for o in orders
         if datetime.fromisoformat(o["created_at"]).astimezone(ZoneInfo("Asia/Kolkata")).date() == today
     ]
-    if len(todays_orders) >= approval["max_trades"]:
-        raise ValueError("Approved daily trade count reached.")
-    if daily_pnl <= -approval["max_daily_loss"]:
+    if len(todays_orders) >= eff["max_trades"]:
+        raise ValueError("Daily trade count limit reached.")
+    if daily_pnl <= -eff["max_daily_loss"]:
         raise ValueError("Daily loss limit reached.")
     if signal.side == "BUY":
         if not signal.stop_loss < signal.entry < signal.target:
@@ -45,8 +57,8 @@ def validate(signal, approval, ticks, orders, daily_pnl, max_open_positions=1):
             raise ValueError("SELL requires target < entry < SL.")
         per_share = signal.stop_loss - signal.entry
     risk = per_share * signal.quantity
-    if risk > approval["max_risk_per_trade"]:
-        raise ValueError(f"Trade risk ₹{risk:.2f} exceeds approval.")
+    if risk > eff["max_risk_per_trade"]:
+        raise ValueError(f"Trade risk ₹{risk:.2f} exceeds per-trade limit ₹{eff['max_risk_per_trade']:.2f}.")
     tick = ticks.get(signal.instrument_token)
     if not tick:
         raise ValueError("No market quote available for this instrument.")
