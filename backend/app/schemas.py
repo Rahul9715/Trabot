@@ -1,13 +1,42 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Literal
+from .config import (MAX_RISK_PER_TRADE_CEILING, MAX_TRADES_PER_DAY_CEILING,
+                     MAX_DAILY_LOSS_CEILING)
+
+# Phrase the user must type to select real-money mode from the dashboard.
+REAL_MODE_CONFIRMATION = "I UNDERSTAND REAL MONEY IS AT RISK"
+
 
 class Approval(BaseModel):
     session_id: str = Field(min_length=8, max_length=80)
     symbols: list[str]
-    max_risk_per_trade: float = Field(gt=0, le=50)
-    max_daily_loss: float = Field(gt=0)
-    max_trades: int = Field(ge=1, le=2)
+    max_risk_per_trade: float = Field(gt=0, le=MAX_RISK_PER_TRADE_CEILING)
+    max_daily_loss: float = Field(gt=0, le=MAX_DAILY_LOSS_CEILING)
+    max_trades: int = Field(ge=1, le=MAX_TRADES_PER_DAY_CEILING)
     expires_at: str
+
+
+class RiskLimitsUpdate(BaseModel):
+    """Dashboard-editable risk limits. Bounds come from server-side ceilings."""
+    max_risk_per_trade: float = Field(gt=0, le=MAX_RISK_PER_TRADE_CEILING)
+    max_trades_per_day: int = Field(ge=1, le=MAX_TRADES_PER_DAY_CEILING)
+    max_daily_loss: float = Field(gt=0, le=MAX_DAILY_LOSS_CEILING)
+    reason: str = Field(default="", max_length=1000)
+
+    @model_validator(mode="after")
+    def per_trade_within_daily(self):
+        if self.max_daily_loss < self.max_risk_per_trade:
+            raise ValueError("Daily loss cap must be at least the per-trade risk limit.")
+        return self
+
+
+class TradingModeChange(BaseModel):
+    mode: Literal["SEMI_AUTO", "FULL_AUTO"]
+
+
+class ExecutionModeChange(BaseModel):
+    mode: Literal["PAPER", "REAL"]
+    confirmation: str = Field(default="", max_length=200)
 
 class Signal(BaseModel):
     signal_id: str = Field(min_length=8, max_length=80)

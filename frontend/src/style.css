@@ -42,3 +42,21 @@ textarea,.autonomy-form input,.readiness,.research-output{background:var(--surfa
 .lock-row{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
 @media(max-width:850px){.header-right{flex-wrap:wrap}.lock-row{gap:12px}}
+
+/* Trading controls: risk limits, automation and money mode */
+.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.segmented{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:8px 0 4px}
+.segmented button{background:transparent;color:var(--text);border-radius:0;padding:9px 16px}
+.segmented button.active{background:var(--accent);color:#fff;opacity:1}
+.segmented button.active.danger-seg{background:#9f303d}
+.segmented button:disabled:not(.active){opacity:.45}
+.pill.red{background:#451c27;border-color:#9f303d;color:#ffc0c5}
+:root[data-theme="light"] .pill.red{background:#fff0f1;border-color:#f0b4ba;color:#9b1c2a}
+.confirm-box{border:1px solid #9f303d;border-radius:10px;padding:14px;margin-top:14px;display:flex;flex-direction:column;gap:10px}
+.confirm-box .error{margin:0}
+.confirm-box input,.limits-form input{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px}
+.confirm-box code{font-weight:700}
+.limits-form{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
+.limits-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:150px;flex:1}
+@media(max-width:850px){.mode-grid{grid-template-columns:1fr}}
+.mode-grid > div > b{display:block}

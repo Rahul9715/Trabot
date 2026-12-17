@@ -172,9 +172,10 @@ The checked-in `backend/.env.example` currently contains:
 | Variable | Current template value | Purpose / notes |
 |---|---:|---|
 | `APP_MODE` | `paper` | Code accepts `paper` or `sandbox`; keep paper for development. |
-| `STARTING_CAPITAL` | `10000` | Dashboard/account starting capital in INR. |
-| `MAX_RISK_PER_TRADE` | `50` | Config default; approval schema also caps per-trade risk at ₹50 in this source version. |
-| `MAX_TRADES_PER_DAY` | `2` | Config default; approved strategy schema allows at most 2. |
+| `STARTING_CAPITAL` | `20000` | Dashboard/account starting capital in INR. |
+| `MAX_RISK_PER_TRADE` | `50` | Starting per-trade risk limit; editable from the dashboard up to `MAX_RISK_PER_TRADE_CEILING` (default `100`). |
+| `MAX_TRADES_PER_DAY` | `2` | Starting daily trade cap; editable from the dashboard up to `MAX_TRADES_PER_DAY_CEILING` (default `20`). |
+| `MAX_DAILY_LOSS` | `100` | Starting daily total loss cap; editable from the dashboard up to `MAX_DAILY_LOSS_CEILING` (default `500`). |
 | `MAX_OPEN_POSITIONS` | `1` | Maximum open positions enforced by risk validation. |
 | `OPENAI_API_KEY` | blank | Required for AI research/global intelligence. Keep secret. |
 | `OPENAI_MODEL` | `gpt-5` | Model name used by the current source default; verify account/model availability before running research. |
@@ -191,7 +192,7 @@ The checked-in `backend/.env.example` currently contains:
 
 The source also reads `INTELLIGENCE_MAX_AGE_MINUTES` with default `60`, although it is not currently listed in `.env.example`. It is the maximum age accepted for the global-intelligence readiness check.
 
-**Important configuration mismatch to resolve deliberately:** The project’s previously discussed risk preference was up to ₹100 planned loss per trade, but the current checked-in source template defaults `MAX_RISK_PER_TRADE=50`, and the Pydantic approval schema has `le=50`. Do not simply change one value: update config, schemas, tests, UI assumptions and the risk review together, then retest. For the present ₹10,000 account, keep risk conservative and do not treat the historical preference as permission to raise limits.
+**Risk limits are now editable from the dashboard.** Config, approval schema, risk engine, tests and UI were updated together. The server enforces the `*_CEILING` values from `.env`; the dashboard cannot exceed them. Keep the ceilings conservative for the ₹20,000 account and raise them only deliberately. Dashboard edits are in memory and revert to the `.env` values on restart.
 
 ### 5.4 Start backend
 

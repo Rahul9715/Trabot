@@ -13,7 +13,10 @@ from .config import (STARTING_CAPITAL, OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
-from .schemas import Candidate, CandidateDecision, TradeUpdate
+from .schemas import (Candidate, CandidateDecision, TradeUpdate, RiskLimitsUpdate,
+                      TradingModeChange, ExecutionModeChange, REAL_MODE_CONFIRMATION)
+from .config import (MAX_RISK_PER_TRADE_CEILING, MAX_TRADES_PER_DAY_CEILING,
+                     MAX_DAILY_LOSS_CEILING)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.0.0")
 init_audit()
@@ -30,6 +33,31 @@ class BotControl(BaseModel):
 
 class IntelligenceRefresh(BaseModel):
     extra_context: str = Field(default="", max_length=5000)
+
+LIVE_EXECUTION_IMPLEMENTED = False  # /api/orders/live always returns 501 in this build.
+
+
+def live_gate_blockers():
+    """Reasons real-money mode cannot be selected. Empty list means gates pass."""
+    blockers = []
+    if not LIVE_TRADING_ENABLED:
+        blockers.append("LIVE_TRADING_ENABLED is false in the local .env.")
+    if not LIVE_TRADING_ACK:
+        blockers.append("LIVE_TRADING_ACK is not set in the local .env.")
+    if UPSTOX_MODE != "live":
+        blockers.append("UPSTOX_MODE is not 'live'.")
+    if state.kill_switch:
+        blockers.append("Emergency kill switch is active.")
+    if state.daily_loss_lock:
+        blockers.append("Daily loss lock is active.")
+    return blockers
+
+
+def revert_to_paper(reason: str):
+    if state.execution_mode != "PAPER":
+        record_event("EXECUTION_MODE_CHANGED", {"from": state.execution_mode, "to": "PAPER", "reason": reason})
+        state.execution_mode = "PAPER"
+
 
 def readiness():
     now = datetime.now(timezone.utc)
@@ -89,7 +117,9 @@ async def audit_api_requests(request, call_next):
 def status():
     state.reset_daily_counters_if_needed()
     return {
-        "mode": "paper", "live_orders_enabled": False,
+        "mode": state.execution_mode.lower(), "execution_mode": state.execution_mode,
+        "trading_mode": state.trading_mode, "risk_limits": state.risk_limits,
+        "live_orders_enabled": False, "live_execution_implemented": LIVE_EXECUTION_IMPLEMENTED,
         "feed_connected": state.connected, "last_feed_at": state.last_feed_at,
         "ai_configured": bool(OPENAI_API_KEY), "broker": "Upstox integration target",
         "kill_switch": state.kill_switch, "bot_enabled": state.bot_enabled,
@@ -110,43 +140,128 @@ def bot_control(c: BotControl):
         state.bot_status = "STOPPED"
         state.autonomous_mode = False
         state.kill_switch = True
+        revert_to_paper("bot_stopped")
         return {"bot_enabled": False, "status": "STOPPED", "autonomous_mode": False}
-    record_event("BOT_STARTED", {"mode": "paper"})
+    record_event("BOT_STARTED", {"mode": state.execution_mode.lower()})
     state.bot_enabled = True
     state.bot_status = "STARTING"
     state.kill_switch = False
     return {"bot_enabled": True, "status": "STARTING",
             "message": "Bot started. It will show READY only after fresh market feed and global intelligence checks pass."}
 
+def enable_autonomy(max_daily_loss: float | None):
+    if not state.bot_enabled:
+        raise HTTPException(409, "Start the bot first.")
+    cap = float(state.risk_limits["max_daily_loss"])
+    if max_daily_loss is None:
+        max_daily_loss = cap
+    if max_daily_loss > cap:
+        raise HTTPException(400, f"Autonomous loss allowance cannot exceed the daily loss cap of ₹{cap:.2f}.")
+    if state.daily_loss_lock:
+        raise HTTPException(409, "Daily loss lock is active. Reset it explicitly before enabling autonomy.")
+    if not readiness()["ready"]:
+        raise HTTPException(409, "Bot is not READY. Update global intelligence and establish a fresh market feed first.")
+    new_baseline = current_daily_pnl(state)
+    record_event("AUTONOMY_ENABLED", {"daily_loss_limit": float(max_daily_loss), "baseline_pnl": new_baseline,
+                                      "risk_limits": state.risk_limits})
+    state.autonomous_daily_loss_limit = float(max_daily_loss)
+    state.autonomous_mode = True
+    state.daily_loss_baseline = new_baseline
+    state.kill_switch = False
+    return {"autonomous_mode": True, "max_daily_loss": state.autonomous_daily_loss_limit,
+            "message": "Autonomous paper-trading permission enabled within today's approved loss limit."}
+
+
 @app.post("/api/autonomy")
 def autonomy(c: AutonomyConfig):
     state.reset_daily_counters_if_needed()
     if c.enabled:
-        if not state.bot_enabled:
-            raise HTTPException(409, "Start the bot first.")
-        if c.max_daily_loss is None:
-            raise HTTPException(400, "Enter a maximum daily loss limit before enabling autonomous mode.")
-        if state.daily_loss_lock:
-            raise HTTPException(409, "Daily loss lock is active. Reset it explicitly before enabling autonomy.")
-        if not readiness()["ready"]:
-            raise HTTPException(409, "Bot is not READY. Update global intelligence and establish a fresh market feed first.")
-        new_baseline = current_daily_pnl(state)
-        record_event("AUTONOMY_ENABLED", {"daily_loss_limit": float(c.max_daily_loss), "baseline_pnl": new_baseline})
-        state.autonomous_daily_loss_limit = float(c.max_daily_loss)
-        state.autonomous_mode = True
-        state.daily_loss_baseline = new_baseline
-        state.kill_switch = False
-        return {"autonomous_mode": True, "max_daily_loss": state.autonomous_daily_loss_limit,
-                "message": "Autonomous paper-trading permission enabled within today's approved loss limit."}
+        return enable_autonomy(c.max_daily_loss)
     state.autonomous_mode = False
     record_event("AUTONOMY_DISABLED", {})
     return {"autonomous_mode": False, "message": "Autonomous mode disabled."}
+
+
+@app.get("/api/settings")
+def get_settings():
+    state.reset_daily_counters_if_needed()
+    blockers = live_gate_blockers()
+    return {
+        "risk_limits": state.risk_limits,
+        "ceilings": {"max_risk_per_trade": MAX_RISK_PER_TRADE_CEILING,
+                     "max_trades_per_day": MAX_TRADES_PER_DAY_CEILING,
+                     "max_daily_loss": MAX_DAILY_LOSS_CEILING},
+        "starting_capital": STARTING_CAPITAL,
+        "trading_mode": state.trading_mode,
+        "execution_mode": state.execution_mode,
+        "real_mode": {"gates_pass": not blockers, "blockers": blockers,
+                      "live_execution_implemented": LIVE_EXECUTION_IMPLEMENTED,
+                      "confirmation_phrase": REAL_MODE_CONFIRMATION},
+    }
+
+
+@app.put("/api/settings/risk-limits")
+def update_risk_limits(u: RiskLimitsUpdate):
+    state.reset_daily_counters_if_needed()
+    before = dict(state.risk_limits)
+    after = {"max_risk_per_trade": float(u.max_risk_per_trade),
+             "max_trades_per_day": int(u.max_trades_per_day),
+             "max_daily_loss": float(u.max_daily_loss)}
+    raised = [k for k in after if after[k] > before[k]]
+    if state.autonomous_mode and raised:
+        record_event("RISK_LIMITS_CHANGE_REJECTED", {"before": before, "requested": after, "reason": "raise_while_full_auto"})
+        raise HTTPException(409, "Switch to semi-automated mode before raising any limit. Limits can be tightened at any time.")
+    record_event("RISK_LIMITS_UPDATED", {"before": before, "after": after, "reason": u.reason,
+                                         "trading_mode": state.trading_mode})
+    state.risk_limits = after
+    if state.autonomous_mode and state.autonomous_daily_loss_limit is not None:
+        state.autonomous_daily_loss_limit = min(state.autonomous_daily_loss_limit, after["max_daily_loss"])
+    return {"risk_limits": state.risk_limits, "message": "Risk limits updated."}
+
+
+@app.post("/api/trading-mode")
+def set_trading_mode(c: TradingModeChange):
+    state.reset_daily_counters_if_needed()
+    if c.mode == state.trading_mode:
+        return {"trading_mode": state.trading_mode, "message": f"Already in {c.mode}."}
+    if c.mode == "FULL_AUTO":
+        enable_autonomy(None)
+        record_event("TRADING_MODE_CHANGED", {"from": "SEMI_AUTO", "to": "FULL_AUTO",
+                                              "daily_loss_limit": state.autonomous_daily_loss_limit})
+        return {"trading_mode": "FULL_AUTO", "max_daily_loss": state.autonomous_daily_loss_limit,
+                "message": "Fully automated mode on. Entries are allowed without per-candidate approval, within your limits."}
+    state.autonomous_mode = False
+    record_event("AUTONOMY_DISABLED", {"via": "trading_mode"})
+    record_event("TRADING_MODE_CHANGED", {"from": "FULL_AUTO", "to": "SEMI_AUTO"})
+    return {"trading_mode": "SEMI_AUTO", "message": "Semi-automated mode on. Each candidate needs your approval."}
+
+
+@app.post("/api/execution-mode")
+def set_execution_mode(c: ExecutionModeChange):
+    state.reset_daily_counters_if_needed()
+    if c.mode == "PAPER":
+        revert_to_paper("user_selected_paper")
+        return {"execution_mode": "PAPER", "message": "Paper trading selected."}
+    if c.confirmation.strip() != REAL_MODE_CONFIRMATION:
+        record_event("EXECUTION_MODE_CHANGE_REJECTED", {"requested": "REAL", "reason": "confirmation_missing"})
+        raise HTTPException(400, f"Type the confirmation phrase exactly: {REAL_MODE_CONFIRMATION}")
+    blockers = live_gate_blockers()
+    if blockers:
+        record_event("EXECUTION_MODE_CHANGE_REJECTED", {"requested": "REAL", "reason": "safety_gates", "blockers": blockers})
+        raise HTTPException(409, {"message": "Real-money mode is blocked by safety gates.", "blockers": blockers})
+    record_event("EXECUTION_MODE_CHANGED", {"from": state.execution_mode, "to": "REAL",
+                                            "live_execution_implemented": LIVE_EXECUTION_IMPLEMENTED})
+    state.execution_mode = "REAL"
+    return {"execution_mode": "REAL", "live_execution_implemented": LIVE_EXECUTION_IMPLEMENTED,
+            "message": "Real-money mode selected, but live order execution is not implemented in this build. No orders will be placed until you switch back to paper."}
+
 
 @app.post("/api/kill-switch")
 def kill():
     state.kill_switch = True
     state.autonomous_mode = False
     record_event("EMERGENCY_KILL_SWITCH", {"reason": "user_action"})
+    revert_to_paper("kill_switch")
     return {"kill_switch": True, "autonomous_mode": False,
             "message": "Kill switch engaged. All new order submissions blocked."}
 
@@ -252,6 +367,8 @@ def paper_order(s: Signal):
         raise HTTPException(403, "Bot is OFF.")
     if state.kill_switch:
         raise HTTPException(403, "Kill switch active.")
+    if state.execution_mode != "PAPER":
+        raise HTTPException(409, "Real-money mode is selected but live execution is not implemented. Switch back to paper to place paper orders.")
     if state.autonomous_mode:
         loss_limit = state.autonomous_daily_loss_limit
         if loss_limit is None:
@@ -267,7 +384,7 @@ def paper_order(s: Signal):
         if not readiness()["ready"]:
             raise HTTPException(403, "Bot is not READY; autonomous orders blocked.")
     try:
-        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state))
+        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.risk_limits)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         order={**s.model_dump(),"status":"OPEN","mode":"PAPER","risk":risk,
@@ -326,7 +443,8 @@ def account():
     return {"starting_capital":STARTING_CAPITAL,"realised_pnl":state.daily_realised_pnl,
             "unrealised_pnl":round(pnl-state.daily_realised_pnl,2),"daily_pnl":round(pnl,2),
             "autonomous_loss_limit":loss_limit,"daily_loss_lock":state.daily_loss_lock,"daily_loss_baseline":state.daily_loss_baseline,"open_positions":sum(1 for o in state.orders if o["status"]=="OPEN"),
-            "orders_today":len(state.orders),"mode":"PAPER"}
+            "orders_today":len(state.orders),"mode":state.execution_mode,
+            "risk_limits":state.risk_limits,"trading_mode":state.trading_mode}
 
 
 @app.post("/api/daily-lock/reset")
@@ -409,7 +527,7 @@ async def upstox_sandbox_order(s: Signal):
     if UPSTOX_MODE != "sandbox":
         raise HTTPException(403,"Set UPSTOX_MODE=sandbox.")
     try:
-        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state))
+        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.risk_limits)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         import hashlib
