@@ -25,15 +25,45 @@ class RuntimeState:
         self.last_error = None
         self.execution_mode = "PAPER"   # "PAPER" | "LIVE_SELECTED"
         self.operating_mode = "SEMI"    # "SEMI" | "FULL"
-        # Runtime-mutable config — overridable via /api/config without restart
+        # Runtime-mutable config
         self.cfg_starting_capital: float = STARTING_CAPITAL
         self.cfg_max_risk_per_trade: float = MAX_RISK_PER_TRADE
         self.cfg_max_trades_per_day: int = MAX_TRADES_PER_DAY
         self.cfg_max_open_positions: int = MAX_OPEN_POSITIONS
+        self.cfg_entry_tolerance_pct: float = 0.5
+        self.cfg_stale_tick_seconds: int = 5
+        # Strategy engine config
+        self.strategy_enabled: bool = False
+        self.strategy_name: str = "ORB"
+        self.orb_minutes: int = 15
+        self.orb_breakout_pct: float = 0.3
+        self.orb_stop_pct: float = 0.5
+        self.vwap_deviation_pct: float = 0.5
+        self.rsi_period: int = 14
+        self.rsi_oversold: float = 30.0
+        self.rsi_overbought: float = 70.0
+        self.rsi_stop_pct: float = 0.5
+        self.ema_fast: int = 9
+        self.ema_slow: int = 21
+        self.momentum_stop_pct: float = 0.5
+        self.risk_reward_ratio: float = 2.0
+        self.position_size_pct: float = 1.0
+        self.max_tick_history: int = 500
+        # Tick history for indicators (capped at max_tick_history per instrument)
+        self.tick_history: dict = {}
 
-    def tick(self, symbol: str, data: dict):
-        self.ticks[symbol] = data
+    def tick(self, instrument_key: str, data: dict):
+        self.ticks[instrument_key] = data
         self.last_feed_at = datetime.now(timezone.utc).isoformat()
+        hist = self.tick_history.setdefault(instrument_key, [])
+        hist.append({
+            "ltp": data["ltp"],
+            "ts": data["received_at"],
+            "volume": data.get("raw", {}).get("marketOHLC", {}).get("ohlc", [{}])[0].get("volume", 0),
+        })
+        cap = self.max_tick_history
+        if len(hist) > cap:
+            self.tick_history[instrument_key] = hist[-cap:]
 
     def reset_daily_counters_if_needed(self):
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()

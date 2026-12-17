@@ -4,7 +4,8 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from .schemas import Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate, ExecutionModeUpdate
+from .schemas import (Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate,
+                      ExecutionModeUpdate, SessionApprovalRequest, StrategyConfigPatch)
 from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
@@ -15,7 +16,24 @@ from .config import (OPENAI_API_KEY, OPENAI_MODEL,
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
 
-app = FastAPI(title="NSE AI Trading Platform", version="2.0.0")
+from contextlib import asynccontextmanager
+import asyncio as _asyncio
+
+@asynccontextmanager
+async def _lifespan(app):
+    from .strategy import run_strategies
+    async def _loop():
+        while True:
+            try:
+                run_strategies()
+            except Exception:
+                pass
+            await _asyncio.sleep(1)
+    task = _asyncio.create_task(_loop())
+    yield
+    task.cancel()
+
+app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan)
 init_audit()
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
@@ -68,22 +86,31 @@ def readiness():
     }
 
 
+_AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
+                   "/api/market/latest", "/api/intelligence/latest", "/api/config",
+                   "/api/strategy/config", "/api/approval"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
-    if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/audit/"):
+    path = request.url.path
+    method = request.method
+    is_write = method in ("POST", "PUT", "PATCH", "DELETE")
+    is_trade_path = path.startswith("/api/orders/")
+    should_audit = path.startswith("/api/") and not path.startswith("/api/audit/") and (is_write or path not in _AUDIT_SKIP_GET)
+    result = {}
+    if should_audit:
         try:
-            result = record_event("API_REQUEST", {"method": request.method, "path": request.url.path}, actor="api")
+            result = record_event("API_REQUEST", {"method": method, "path": path}, actor="api")
         except Exception:
-            if request.url.path.startswith("/api/orders/"):
+            if is_trade_path:
                 return JSONResponse(status_code=503, content={"detail": "Audit ledger unavailable; trading actions are fail-closed."})
-        response = await call_next(request)
+    response = await call_next(request)
+    if should_audit:
         try:
-            record_event("API_RESPONSE", {"method": request.method, "path": request.url.path, "status_code": response.status_code}, actor="api", entity_id=result.get("event_id") if 'result' in locals() else None)
+            record_event("API_RESPONSE", {"method": method, "path": path, "status_code": response.status_code}, actor="api", entity_id=result.get("event_id"))
         except Exception:
-            if request.url.path.startswith("/api/orders/"):
+            if is_trade_path:
                 return JSONResponse(status_code=503, content={"detail": "Audit ledger unavailable; trading actions are fail-closed."})
-        return response
-    return await call_next(request)
+    return response
 
 @app.get("/api/status")
 def status():
@@ -104,6 +131,10 @@ def status():
         "ai_provider": "OpenAI" if OPENAI_API_KEY else None,
         "ai_model": OPENAI_MODEL if OPENAI_API_KEY else None,
         "web_search": AI_WEB_SEARCH_ENABLED,
+        "strategy_enabled": state.strategy_enabled,
+        "strategy_name": state.strategy_name,
+        "approval_active": state.approval is not None,
+        "approval_expires": state.approval.get("expires_at") if state.approval else None,
     }
 
 @app.post("/api/bot")
@@ -313,7 +344,8 @@ def paper_order(s: Signal):
         if not readiness()["ready"]:
             raise HTTPException(403, "Bot is not READY; autonomous orders blocked.")
     try:
-        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions)
+        risk = validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),
+                        state.cfg_max_open_positions,state.cfg_entry_tolerance_pct,state.cfg_stale_tick_seconds)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         order={**s.model_dump(),"status":"OPEN","mode":"PAPER","risk":risk,
@@ -389,6 +421,74 @@ def reset_daily_lock():
     return {"reset": True, "cumulative_daily_pnl": round(pnl, 2), "new_loss_allowance": state.autonomous_daily_loss_limit, "autonomy_reenabled": False}
 
 
+@app.get("/api/approval")
+def get_approval():
+    if not state.approval:
+        return {"active": False}
+    exp = state.approval.get("expires_at","")
+    expired = datetime.fromisoformat(exp.replace("Z","+00:00")) < datetime.now(timezone.utc) if exp else True
+    return {"active": not expired, "approval": state.approval}
+
+@app.post("/api/approval/session")
+def create_session_approval(req: SessionApprovalRequest):
+    state.reset_daily_counters_if_needed()
+    from datetime import timedelta
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=req.hours_valid)).isoformat()
+    import uuid as _uuid
+    approval = {
+        "session_id": f"session-{_uuid.uuid4().hex[:12]}",
+        "symbols": [s.strip().upper() for s in req.symbols],
+        "max_risk_per_trade": req.max_risk_per_trade,
+        "max_daily_loss": req.max_daily_loss,
+        "max_trades": req.max_trades,
+        "expires_at": expires_at,
+    }
+    state.approval = approval
+    record_event("SESSION_APPROVAL_CREATED", approval)
+    return {"active": True, "approval": approval}
+
+@app.delete("/api/approval/session")
+def revoke_session_approval():
+    state.approval = None
+    record_event("SESSION_APPROVAL_REVOKED", {})
+    return {"active": False}
+
+@app.get("/api/strategy/config")
+def get_strategy_config():
+    return {
+        "strategy_enabled": state.strategy_enabled,
+        "strategy_name": state.strategy_name,
+        "orb_minutes": state.orb_minutes,
+        "orb_breakout_pct": state.orb_breakout_pct,
+        "orb_stop_pct": state.orb_stop_pct,
+        "vwap_deviation_pct": state.vwap_deviation_pct,
+        "rsi_period": state.rsi_period,
+        "rsi_oversold": state.rsi_oversold,
+        "rsi_overbought": state.rsi_overbought,
+        "rsi_stop_pct": state.rsi_stop_pct,
+        "ema_fast": state.ema_fast,
+        "ema_slow": state.ema_slow,
+        "momentum_stop_pct": state.momentum_stop_pct,
+        "risk_reward_ratio": state.risk_reward_ratio,
+        "position_size_pct": state.position_size_pct,
+        "max_tick_history": state.max_tick_history,
+        "entry_tolerance_pct": state.cfg_entry_tolerance_pct,
+        "stale_tick_seconds": state.cfg_stale_tick_seconds,
+    }
+
+@app.patch("/api/strategy/config")
+def patch_strategy_config(p: StrategyConfigPatch):
+    changes = p.model_dump(exclude_none=True)
+    for k, v in changes.items():
+        if k == "entry_tolerance_pct":
+            state.cfg_entry_tolerance_pct = v
+        elif k == "stale_tick_seconds":
+            state.cfg_stale_tick_seconds = v
+        else:
+            setattr(state, k, v)
+    record_event("STRATEGY_CONFIG_UPDATED", changes)
+    return get_strategy_config()
+
 @app.get("/api/config")
 def get_config():
     return {
@@ -400,20 +500,11 @@ def get_config():
 
 @app.patch("/api/config")
 def patch_config(c: ConfigPatch):
-    if c.starting_capital is not None:
-        state.cfg_starting_capital = c.starting_capital
-    if c.max_risk_per_trade is not None:
-        state.cfg_max_risk_per_trade = c.max_risk_per_trade
-    if c.max_trades_per_day is not None:
-        state.cfg_max_trades_per_day = c.max_trades_per_day
-    if c.max_open_positions is not None:
-        state.cfg_max_open_positions = c.max_open_positions
-    record_event("RUNTIME_CONFIG_UPDATED", {
-        "starting_capital": state.cfg_starting_capital,
-        "max_risk_per_trade": state.cfg_max_risk_per_trade,
-        "max_trades_per_day": state.cfg_max_trades_per_day,
-        "max_open_positions": state.cfg_max_open_positions,
-    })
+    if c.starting_capital is not None: state.cfg_starting_capital = c.starting_capital
+    if c.max_risk_per_trade is not None: state.cfg_max_risk_per_trade = c.max_risk_per_trade
+    if c.max_trades_per_day is not None: state.cfg_max_trades_per_day = c.max_trades_per_day
+    if c.max_open_positions is not None: state.cfg_max_open_positions = c.max_open_positions
+    record_event("RUNTIME_CONFIG_UPDATED", get_config())
     return get_config()
 
 @app.post("/api/kill-switch/reset")
@@ -505,7 +596,8 @@ async def upstox_sandbox_order(s: Signal):
     if UPSTOX_MODE != "sandbox":
         raise HTTPException(403,"Set UPSTOX_MODE=sandbox.")
     try:
-        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),state.cfg_max_open_positions)
+        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),
+                      state.cfg_max_open_positions,state.cfg_entry_tolerance_pct,state.cfg_stale_tick_seconds)
         if any(o.get("signal_id")==s.signal_id for o in state.orders):
             raise ValueError("Duplicate signal_id.")
         import hashlib
