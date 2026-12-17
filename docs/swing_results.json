@@ -1,0 +1,1034 @@
+{
+  "data": {
+    "symbols": [
+      "ADANIENT",
+      "ADANIPORTS",
+      "APOLLOHOSP",
+      "ASIANPAINT",
+      "AXISBANK",
+      "BAJAJ-AUTO",
+      "BAJAJFINSV",
+      "BAJFINANCE",
+      "BHARTIARTL",
+      "BPCL",
+      "BRITANNIA",
+      "CIPLA",
+      "COALINDIA",
+      "DIVISLAB",
+      "DRREDDY",
+      "EICHERMOT",
+      "GRASIM",
+      "HCLTECH",
+      "HDFC",
+      "HDFCBANK",
+      "HDFCLIFE",
+      "HEROMOTOCO",
+      "HINDALCO",
+      "HINDUNILVR",
+      "ICICIBANK",
+      "INDUSINDBK",
+      "INFY",
+      "ITC",
+      "JSWSTEEL",
+      "KOTAKBANK",
+      "LT",
+      "MARUTI",
+      "M_AND_M",
+      "NESTLEIND",
+      "NTPC",
+      "ONGC",
+      "POWERGRID",
+      "RELIANCE",
+      "SBILIFE",
+      "SBIN",
+      "SUNPHARMA",
+      "TATACONSUM",
+      "TATAMOTORS",
+      "TATASTEEL",
+      "TCS",
+      "TECHM",
+      "TITAN",
+      "ULTRACEMCO",
+      "UPL",
+      "WIPRO"
+    ],
+    "first_bar": "2012-10-10",
+    "last_bar": "2022-10-07",
+    "data_breaks_excluded": 2
+  },
+  "test_years": [
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022
+  ],
+  "profiles": {
+    "three_positions": {
+      "capital": 50000,
+      "risk_per_trade": 500,
+      "max_positions": 3,
+      "max_position_value": 17000,
+      "cost_gate_mult": 3.0,
+      "min_order_value": 5000.0
+    },
+    "two_large_positions": {
+      "capital": 50000,
+      "risk_per_trade": 1000,
+      "max_positions": 2,
+      "max_position_value": 25000,
+      "cost_gate_mult": 3.0,
+      "min_order_value": 15000
+    }
+  },
+  "cost_model": "https://upstox.com/brokerage-charges/ checked 2026-12-17",
+  "slippage_bps": 3.0,
+  "strategies": {
+    "swing_pullback": {
+      "three_positions": {
+        "walk_forward_oos": {
+          "trades": 0,
+          "net_total": 0.0,
+          "expectancy": 0.0,
+          "win_rate": 0.0,
+          "profit_factor": null,
+          "max_drawdown": 0.0,
+          "max_drawdown_pct": 0.0,
+          "gross_total": 0.0,
+          "costs_total": 0.0,
+          "t_stat": null
+        },
+        "after_stcg_tax_net": 0,
+        "oos_net_under_other_costs": {},
+        "exit_reasons": {},
+        "avg_days_held": null,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -942.8494,
+            "train_trades": 312,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "reward_risk": 3.0,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -6141.6683,
+            "train_trades": 236,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -16612.3781,
+            "train_trades": 257,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "reward_risk": 3.0,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -15591.9162,
+            "train_trades": 267,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "reward_risk": 3.0,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -18929.7095,
+            "train_trades": 229,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "reward_risk": 3.0,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -11599.4339,
+            "train_trades": 235,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "reward_risk": 1.5,
+            "stop_atr": 1.0,
+            "max_hold": 10,
+            "slope_days": 10
+          },
+          "summary": {
+            "trades": 476,
+            "trading_days": 402,
+            "trades_per_day": 1.1841,
+            "win_rate": 0.4223,
+            "avg_win": 360.819,
+            "avg_loss": -365.3255,
+            "expectancy": -58.6972,
+            "t_stat": -3.0007,
+            "profit_factor": 0.7219,
+            "gross_total": 17579.3993,
+            "costs_total": 45519.2865,
+            "costs_pct_of_gross_abs": 2.5894,
+            "net_total": -27939.8872,
+            "return_pct": -55.8798,
+            "max_drawdown": -33593.0271,
+            "max_drawdown_pct": -67.1861,
+            "worst_day": -2069.6244,
+            "best_day": 1589.8774,
+            "positive_days_pct": 45.0249,
+            "daily_sharpe_annualised": -2.1515,
+            "avg_order_value": 8693.1125
+          }
+        }
+      },
+      "two_large_positions": {
+        "walk_forward_oos": {
+          "trades": 174,
+          "trading_days": 160,
+          "trades_per_day": 1.0875,
+          "win_rate": 0.4023,
+          "avg_win": 903.083,
+          "avg_loss": -760.479,
+          "expectancy": -91.2299,
+          "t_stat": -1.2507,
+          "profit_factor": 0.7993,
+          "gross_total": 6503.3558,
+          "costs_total": 22377.3562,
+          "costs_pct_of_gross_abs": 3.4409,
+          "net_total": -15874.0003,
+          "return_pct": -31.748,
+          "max_drawdown": -29081.3345,
+          "max_drawdown_pct": -58.1627,
+          "worst_day": -4779.5133,
+          "best_day": 2835.4842,
+          "positive_days_pct": 41.875,
+          "daily_sharpe_annualised": -1.4398,
+          "avg_order_value": 20332.5052
+        },
+        "after_stcg_tax_net": -18090.2544,
+        "oos_net_under_other_costs": {
+          "gross_no_costs": 6503.3558,
+          "zero_brokerage_delivery": -7661.2003
+        },
+        "exit_reasons": {
+          "time": 85,
+          "stop": 63,
+          "target": 26
+        },
+        "avg_days_held": 6.8506,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "reward_risk": 3.0,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": 14737.6439,
+            "train_trades": 148,
+            "traded": true,
+            "test_trades": 56,
+            "test_net": 9866.852,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 1.0,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": 7190.1135,
+            "train_trades": 171,
+            "traded": true,
+            "test_trades": 49,
+            "test_net": -18455.7253,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -8189.2238,
+            "train_trades": 212,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": 4615.3853,
+            "train_trades": 212,
+            "traded": true,
+            "test_trades": 69,
+            "test_net": -7285.1271,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "reward_risk": 1.5,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -12269.4702,
+            "train_trades": 198,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "reward_risk": 2.0,
+              "stop_atr": 0.5,
+              "max_hold": 10,
+              "slope_days": 10
+            },
+            "train_net": -7174.9758,
+            "train_trades": 189,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "reward_risk": 1.5,
+            "stop_atr": 0.5,
+            "max_hold": 10,
+            "slope_days": 10
+          },
+          "summary": {
+            "trades": 393,
+            "trading_days": 347,
+            "trades_per_day": 1.1326,
+            "win_rate": 0.4555,
+            "avg_win": 848.5211,
+            "avg_loss": -777.0255,
+            "expectancy": -36.6366,
+            "t_stat": -0.8002,
+            "profit_factor": 0.9134,
+            "gross_total": 37074.7847,
+            "costs_total": 51472.9763,
+            "costs_pct_of_gross_abs": 1.3884,
+            "net_total": -14398.1916,
+            "return_pct": -28.7964,
+            "max_drawdown": -34270.8053,
+            "max_drawdown_pct": -68.5416,
+            "worst_day": -4779.5133,
+            "best_day": 2880.6713,
+            "positive_days_pct": 46.9741,
+            "daily_sharpe_annualised": -0.6228,
+            "avg_order_value": 21056.4604
+          }
+        }
+      }
+    },
+    "base_breakout": {
+      "three_positions": {
+        "walk_forward_oos": {
+          "trades": 143,
+          "trading_days": 129,
+          "trades_per_day": 1.1085,
+          "win_rate": 0.3636,
+          "avg_win": 562.2529,
+          "avg_loss": -489.8918,
+          "expectancy": -107.2938,
+          "t_stat": -2.1523,
+          "profit_factor": 0.6558,
+          "gross_total": -562.3041,
+          "costs_total": 14780.7022,
+          "costs_pct_of_gross_abs": 26.286,
+          "net_total": -15343.0063,
+          "return_pct": -30.686,
+          "max_drawdown": -15343.0063,
+          "max_drawdown_pct": -30.686,
+          "worst_day": -1335.3489,
+          "best_day": 2794.2717,
+          "positive_days_pct": 37.9845,
+          "daily_sharpe_annualised": -2.7659,
+          "avg_order_value": 11519.2003
+        },
+        "after_stcg_tax_net": -15722.3953,
+        "oos_net_under_other_costs": {
+          "gross_no_costs": -562.3041,
+          "zero_brokerage_delivery": -8593.4063
+        },
+        "exit_reasons": {
+          "stop": 73,
+          "time": 60,
+          "target": 10
+        },
+        "avg_days_held": 11.0979,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 10
+            },
+            "train_net": 3767.5591,
+            "train_trades": 18,
+            "traded": true,
+            "test_trades": 21,
+            "test_net": -3964.9212,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 2221.5505,
+            "train_trades": 31,
+            "traded": true,
+            "test_trades": 11,
+            "test_net": -2157.0883,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 8724.1462,
+            "train_trades": 105,
+            "traded": true,
+            "test_trades": 33,
+            "test_net": -3673.1694,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 6817.8533,
+            "train_trades": 109,
+            "traded": true,
+            "test_trades": 26,
+            "test_net": 5193.5821,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 4295.2533,
+            "train_trades": 91,
+            "traded": true,
+            "test_trades": 37,
+            "test_net": -5423.6504,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.12,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 6540.7917,
+            "train_trades": 84,
+            "traded": true,
+            "test_trades": 15,
+            "test_net": -5317.7591,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "base_days": 20,
+            "max_base_width": 0.08,
+            "volume_mult": 1.5,
+            "reward_risk": 3.0,
+            "stop_atr": 2.0,
+            "max_hold": 20
+          },
+          "summary": {
+            "trades": 195,
+            "trading_days": 173,
+            "trades_per_day": 1.1272,
+            "win_rate": 0.4513,
+            "avg_win": 642.1847,
+            "avg_loss": -493.4007,
+            "expectancy": 19.0686,
+            "t_stat": 0.4085,
+            "profit_factor": 1.0704,
+            "gross_total": 23927.1265,
+            "costs_total": 20208.753,
+            "costs_pct_of_gross_abs": 0.8446,
+            "net_total": 3718.3735,
+            "return_pct": 7.4367,
+            "max_drawdown": -11193.7728,
+            "max_drawdown_pct": -22.3875,
+            "worst_day": -1203.5245,
+            "best_day": 2794.2717,
+            "positive_days_pct": 47.3988,
+            "daily_sharpe_annualised": 0.4642,
+            "avg_order_value": 11518.7133
+          }
+        }
+      },
+      "two_large_positions": {
+        "walk_forward_oos": {
+          "trades": 147,
+          "trading_days": 128,
+          "trades_per_day": 1.1484,
+          "win_rate": 0.415,
+          "avg_win": 1027.1103,
+          "avg_loss": -843.1719,
+          "expectancy": -67.0684,
+          "t_stat": -0.7547,
+          "profit_factor": 0.864,
+          "gross_total": 9183.0335,
+          "costs_total": 19042.0904,
+          "costs_pct_of_gross_abs": 2.0736,
+          "net_total": -9859.0569,
+          "return_pct": -19.7181,
+          "max_drawdown": -14811.315,
+          "max_drawdown_pct": -29.6226,
+          "worst_day": -2135.9108,
+          "best_day": 5014.5661,
+          "positive_days_pct": 42.9688,
+          "daily_sharpe_annualised": -0.9801,
+          "avg_order_value": 20715.9692
+        },
+        "after_stcg_tax_net": -12027.4499,
+        "oos_net_under_other_costs": {
+          "gross_no_costs": 9183.0335,
+          "zero_brokerage_delivery": -2920.6569
+        },
+        "exit_reasons": {
+          "time": 72,
+          "stop": 62,
+          "target": 13
+        },
+        "avg_days_held": 10.9592,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 10
+            },
+            "train_net": 6335.4063,
+            "train_trades": 17,
+            "traded": true,
+            "test_trades": 18,
+            "test_net": -3272.0081,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.12,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 13319.2471,
+            "train_trades": 58,
+            "traded": true,
+            "test_trades": 19,
+            "test_net": -6001.965,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.08,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 21190.8753,
+            "train_trades": 72,
+            "traded": true,
+            "test_trades": 23,
+            "test_net": -2030.7552,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "base_days": 40,
+              "max_base_width": 0.12,
+              "volume_mult": 1.5,
+              "reward_risk": 2.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 17934.9538,
+            "train_trades": 75,
+            "traded": true,
+            "test_trades": 15,
+            "test_net": 5861.6844,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.12,
+              "volume_mult": 1.5,
+              "reward_risk": 3.0,
+              "stop_atr": 2.0,
+              "max_hold": 20
+            },
+            "train_net": 12626.5342,
+            "train_trades": 76,
+            "traded": true,
+            "test_trades": 33,
+            "test_net": 5492.7501,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "base_days": 20,
+              "max_base_width": 0.12,
+              "volume_mult": 1.5,
+              "reward_risk": 2.0,
+              "stop_atr": 2.0,
+              "max_hold": 10
+            },
+            "train_net": 16078.5491,
+            "train_trades": 132,
+            "traded": true,
+            "test_trades": 39,
+            "test_net": -9908.7631,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "base_days": 20,
+            "max_base_width": 0.08,
+            "volume_mult": 1.5,
+            "reward_risk": 3.0,
+            "stop_atr": 2.0,
+            "max_hold": 20
+          },
+          "summary": {
+            "trades": 139,
+            "trading_days": 136,
+            "trades_per_day": 1.0221,
+            "win_rate": 0.4892,
+            "avg_win": 1239.2838,
+            "avg_loss": -927.2334,
+            "expectancy": 132.6455,
+            "t_stat": 1.2297,
+            "profit_factor": 1.2801,
+            "gross_total": 36769.7953,
+            "costs_total": 18332.0669,
+            "costs_pct_of_gross_abs": 0.4986,
+            "net_total": 18437.7283,
+            "return_pct": 36.8755,
+            "max_drawdown": -10244.8478,
+            "max_drawdown_pct": -20.4897,
+            "worst_day": -2239.6171,
+            "best_day": 3826.8559,
+            "positive_days_pct": 50.0,
+            "daily_sharpe_annualised": 1.6426,
+            "avg_order_value": 21460.8897
+          }
+        }
+      }
+    },
+    "mean_reversion": {
+      "three_positions": {
+        "walk_forward_oos": {
+          "trades": 0,
+          "net_total": 0.0,
+          "expectancy": 0.0,
+          "win_rate": 0.0,
+          "profit_factor": null,
+          "max_drawdown": 0.0,
+          "max_drawdown_pct": 0.0,
+          "gross_total": 0.0,
+          "costs_total": 0.0,
+          "t_stat": null
+        },
+        "after_stcg_tax_net": 0,
+        "oos_net_under_other_costs": {},
+        "exit_reasons": {},
+        "avg_days_held": null,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 3
+            },
+            "train_net": -18672.7077,
+            "train_trades": 290,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -18830.3676,
+            "train_trades": 257,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -17980.2862,
+            "train_trades": 265,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -15294.9858,
+            "train_trades": 274,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -15061.9248,
+            "train_trades": 210,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -16774.3013,
+            "train_trades": 239,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "rsi_max": 5.0,
+            "min_down_days": 3,
+            "stop_atr": 3.0,
+            "max_hold": 5
+          },
+          "summary": {
+            "trades": 462,
+            "trading_days": 361,
+            "trades_per_day": 1.2798,
+            "win_rate": 0.4242,
+            "avg_win": 90.8722,
+            "avg_loss": -184.5994,
+            "expectancy": -67.7327,
+            "t_stat": -7.407,
+            "profit_factor": 0.3627,
+            "gross_total": 10608.8126,
+            "costs_total": 41901.3086,
+            "costs_pct_of_gross_abs": 3.9497,
+            "net_total": -31292.496,
+            "return_pct": -62.585,
+            "max_drawdown": -32016.1793,
+            "max_drawdown_pct": -64.0324,
+            "worst_day": -1743.7384,
+            "best_day": 499.1868,
+            "positive_days_pct": 43.4903,
+            "daily_sharpe_annualised": -5.2843,
+            "avg_order_value": 6987.8488
+          }
+        }
+      },
+      "two_large_positions": {
+        "walk_forward_oos": {
+          "trades": 0,
+          "net_total": 0.0,
+          "expectancy": 0.0,
+          "win_rate": 0.0,
+          "profit_factor": null,
+          "max_drawdown": 0.0,
+          "max_drawdown_pct": 0.0,
+          "gross_total": 0.0,
+          "costs_total": 0.0,
+          "t_stat": null
+        },
+        "after_stcg_tax_net": 0,
+        "oos_net_under_other_costs": {},
+        "exit_reasons": {},
+        "avg_days_held": null,
+        "folds": [
+          {
+            "test_year": 2017,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -1118.0529,
+            "train_trades": 74,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11167.34
+          },
+          {
+            "test_year": 2018,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -4021.5398,
+            "train_trades": 116,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": -2660.15
+          },
+          {
+            "test_year": 2019,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -9383.2068,
+            "train_trades": 133,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 506.54
+          },
+          {
+            "test_year": 2020,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -8719.2356,
+            "train_trades": 144,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 2435.79
+          },
+          {
+            "test_year": 2021,
+            "params": {
+              "rsi_max": 5.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -8591.7537,
+            "train_trades": 93,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 11509.62
+          },
+          {
+            "test_year": 2022,
+            "params": {
+              "rsi_max": 10.0,
+              "min_down_days": 3,
+              "stop_atr": 3.0,
+              "max_hold": 5
+            },
+            "train_net": -6676.6188,
+            "train_trades": 134,
+            "traded": false,
+            "test_trades": 0,
+            "test_net": 0.0,
+            "benchmark_net": 102.7
+          }
+        ],
+        "hindsight_best": {
+          "params": {
+            "rsi_max": 5.0,
+            "min_down_days": 3,
+            "stop_atr": 3.0,
+            "max_hold": 5
+          },
+          "summary": {
+            "trades": 197,
+            "trading_days": 180,
+            "trades_per_day": 1.0944,
+            "win_rate": 0.5076,
+            "avg_win": 213.0101,
+            "avg_loss": -368.4195,
+            "expectancy": -73.2775,
+            "t_stat": -2.5023,
+            "profit_factor": 0.5961,
+            "gross_total": 9411.7374,
+            "costs_total": 23847.4133,
+            "costs_pct_of_gross_abs": 2.5338,
+            "net_total": -14435.6759,
+            "return_pct": -28.8714,
+            "max_drawdown": -16393.6549,
+            "max_drawdown_pct": -32.7873,
+            "worst_day": -2175.8561,
+            "best_day": 978.0715,
+            "positive_days_pct": 51.1111,
+            "daily_sharpe_annualised": -2.8329,
+            "avg_order_value": 17750.1981
+          }
+        }
+      }
+    }
+  },
+  "benchmark": {
+    "2017": 11167.34,
+    "2018": -2660.15,
+    "2019": 506.54,
+    "2020": 2435.79,
+    "2021": 11509.62,
+    "2022": 102.7
+  },
+  "benchmark_note": "Equal-weight buy-and-hold of the same stocks, bought on the first trading day of each test year and sold on its last day, delivery costs included.",
+  "benchmark_total": 23061.84,
+  "runtime_seconds": 11.9
+}

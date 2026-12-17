@@ -172,7 +172,7 @@ The checked-in `backend/.env.example` currently contains:
 | Variable | Current template value | Purpose / notes |
 |---|---:|---|
 | `APP_MODE` | `paper` | Code accepts `paper` or `sandbox`; keep paper for development. |
-| `STARTING_CAPITAL` | `10000` | Dashboard/account starting capital in INR. |
+| `STARTING_CAPITAL` | `50000` | Dashboard/account starting capital in INR. |
 | `MAX_RISK_PER_TRADE` | `50` | Config default; approval schema also caps per-trade risk at ₹50 in this source version. |
 | `MAX_TRADES_PER_DAY` | `2` | Config default; approved strategy schema allows at most 2. |
 | `MAX_OPEN_POSITIONS` | `1` | Maximum open positions enforced by risk validation. |
