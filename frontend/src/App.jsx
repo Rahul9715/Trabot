@@ -1,4 +1,6 @@
 import React,{useEffect,useState,useMemo} from 'react';
+import {OptionsTab,Sources} from './Options.jsx';
+import {BacktestTab} from './Backtest.jsx';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
 
@@ -7,6 +9,8 @@ const TABS=[
   {id:'dashboard',label:'Dashboard'},
   {id:'trades',label:'Trades'},
   {id:'suggestions',label:'Suggested Trades'},
+  {id:'options',label:'Options'},
+  {id:'backtest',label:'Backtest'},
   {id:'audit',label:'Audit Ledger'},
 ];
 const STRATEGIES=[
@@ -61,6 +65,7 @@ export default function App(){
   const [resHorizon,setResHorizon]=useState('intraday');
   const [resQuestion,setResQuestion]=useState('');
   const [resOutput,setResOutput]=useState('');
+  const [resSources,setResSources]=useState([]);
   const [resBusy,setResBusy]=useState(false);
 
   // Suggestion filters
@@ -236,7 +241,7 @@ export default function App(){
         question:resQuestion||'Identify regime, risks, and candidate setups. Do not invent prices.',
         market_context:'Multi-asset research request from dashboard.'
       });
-      setResOutput(r.research);setNotice('Research complete.');
+      setResOutput(r.research);setResSources(r.sources||[]);setNotice(r.mode==='SOURCES_ONLY'?'Evidence retrieved from SearXNG (no LLM key set — showing raw sources).':'Research complete.');
     }catch(e){setError(e.message)}finally{setResBusy(false)}
   }
 
@@ -294,8 +299,8 @@ export default function App(){
     <header>
       <div>
         <div className="eyebrow">PAPER / LIVE MODE SELECTOR · SOURCE-BACKED RESEARCH · MULTI-STRATEGY ENGINE</div>
-        <h1>Trabot</h1>
-        <p>NSE equities · 4 AI strategies · ORB · VWAP · RSI · EMA · Paper execution</p>
+        <h1><span className="brand-mark">T</span>Trabot</h1>
+        <p>NSE equities &amp; options · trend-filtered strategies · SearXNG-backed research · backtested · paper execution</p>
       </div>
       <div className="header-right">
         <div className="exec-switch">
@@ -549,6 +554,7 @@ export default function App(){
         <label className="research-question-label">Research question</label>
         <textarea value={resQuestion} onChange={e=>setResQuestion(e.target.value)} placeholder="e.g. What are key risks for Indian IT stocks this week?" rows="3"/>
         {resOutput&&<pre className="research-output">{resOutput}</pre>}
+        <Sources sources={resSources}/>
       </section>
 
       {/* Runtime config */}
@@ -570,6 +576,9 @@ export default function App(){
     </>}
 
     {/* ── TRADES TAB ── */}
+    {tab==='options'&&<OptionsTab call={call}/>}
+    {tab==='backtest'&&<BacktestTab call={call}/>}
+
     {tab==='trades'&&<>
       <section className="panel">
         <div className="panel-title"><Activity/> Open trades ({openOrders.length})<button onClick={refresh}><RefreshCw size={14}/> Refresh</button></div>

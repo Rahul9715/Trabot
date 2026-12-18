@@ -10,6 +10,7 @@ from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
+from . import llm, searxng
 from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
@@ -118,7 +119,7 @@ def status():
     return {
         "mode": "paper", "live_orders_enabled": False,
         "feed_connected": state.connected, "last_feed_at": state.last_feed_at,
-        "ai_configured": bool(OPENAI_API_KEY), "broker": "Upstox integration target",
+        "ai_configured": bool(llm.provider()), "broker": "Upstox integration target",
         "kill_switch": state.kill_switch, "bot_enabled": state.bot_enabled,
         "bot_status": state.bot_status, "autonomous_mode": state.autonomous_mode,
         "autonomous_daily_loss_limit": state.autonomous_daily_loss_limit,
@@ -128,8 +129,8 @@ def status():
         "last_error": state.last_error,
         "execution_mode": state.execution_mode,
         "operating_mode": state.operating_mode,
-        "ai_provider": "OpenAI" if OPENAI_API_KEY else None,
-        "ai_model": OPENAI_MODEL if OPENAI_API_KEY else None,
+        "ai_provider": llm.provider(),
+        "ai_model": llm.model_name(),
         "web_search": AI_WEB_SEARCH_ENABLED,
         "strategy_enabled": state.strategy_enabled,
         "strategy_name": state.strategy_name,
@@ -220,47 +221,49 @@ def kill():
     return {"kill_switch": True, "autonomous_mode": False,
             "message": "Kill switch engaged. All new order submissions blocked."}
 
+INTEL_QUERIES = [
+    "Nifty Sensex market outlook today", "India stock market FII DII flows today", "RBI policy rupee dollar INR today",
+    "crude oil Brent price geopolitics today", "US Fed rates Wall Street overnight", "Asian markets Gift Nifty today",
+    "geopolitical conflict sanctions shipping markets", "India sector news banks IT pharma energy today",
+]
+
+def _research_brief(task: str, queries: list[str], extra: str = "", time_range: str = "day"):
+    """SearXNG evidence -> LLM synthesis. Falls back to a plain sources digest if no LLM key."""
+    got = searxng.gather(queries, time_range=time_range)
+    if not got["sources"]:
+        raise HTTPException(502, "SearXNG returned no results (" + "; ".join(got["errors"][:2]) + "). Is the trabot-searxng container up on SEARXNG_URL?")
+    text = searxng.format_sources(got["sources"])
+    if llm.provider():
+        body = llm.synthesize(task, text, extra)
+        mode = "SYNTHESISED"
+    else:
+        body = "LLM not configured (set NVIDIA_API_KEY). Raw SearXNG evidence only:\n\n" + text
+        mode = "SOURCES_ONLY"
+    return body, got, mode
+
 @app.post("/api/intelligence/refresh")
 def refresh_intelligence(req: IntelligenceRefresh):
-    if not OPENAI_API_KEY:
-        state.intelligence_status = "CONFIGURATION_REQUIRED"
-        raise HTTPException(503, "Set OPENAI_API_KEY locally to refresh global market intelligence.")
     state.intelligence_status = "UPDATING"
-    prompt = f'''
-Prepare a timestamped global-to-India market intelligence brief for the current trading session.
-Search broadly; do not limit geopolitical coverage to US-China. Include:
-1) Active geopolitical conflicts, military escalations, sanctions, shipping chokepoints, diplomatic tensions and policy changes globally, including Middle East (Israel, US, Iran and regional actors), Russia-Ukraine, US-China, Taiwan, North Korea, Europe, South Asia and any other material flashpoint.
-2) Crude oil, natural gas, LNG, coal, gold, silver, copper, aluminium, steel, agri commodities, freight/shipping and supply-chain developments.
-3) US, Europe and Asian market trends; central banks, rates, bond yields, dollar, currencies, inflation and major macro releases.
-4) India-specific developments: RBI, government policy, budget/tax/regulation, corporate results, flows, rupee, crude sensitivity and domestic macro.
-5) Sector transmission to Indian equities: banks, IT, pharma, defence, energy, aviation, chemicals, metals, autos, FMCG, infrastructure, logistics and any other affected sector.
-For each material item provide source, publication/update time, what happened, confidence, direct/indirect transmission channel to India, likely beneficiaries/risks and what would invalidate the assessment.
-Separate verified facts, interpretation and uncertainty. No fabricated FII/DII figures or prices. If data is unavailable, say so.
-Extra user context: {req.extra_context}
-'''
+    task = ("Prepare a timestamped global-to-India market intelligence brief for the current trading session: "
+            "geopolitics & sanctions, commodities (crude, gold, metals), US/Europe/Asia markets, rates/dollar/INR, "
+            "India policy/flows/results, and sector transmission to Indian equities. For each material item give the "
+            "source ref, what happened, transmission channel to India, and what would invalidate it.")
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=OPENAI_API_KEY)
-        tools = [{"type":"web_search"}] if AI_WEB_SEARCH_ENABLED else []
-        response = client.responses.create(
-            model=OPENAI_MODEL,
-            tools=tools,
-            input=[
-                {"role":"system","content":"You are a rigorous global macro, geopolitics and Indian equities research analyst. Cite source names and timestamps in prose. Distinguish facts from analysis. Never claim certainty or invent market data."},
-                {"role":"user","content":prompt}
-            ]
-        )
-        state.intelligence = response.output_text
+        body, got, mode = _research_brief(task, INTEL_QUERIES, req.extra_context)
+        state.intelligence = body
         state.intelligence_updated_at = datetime.now(timezone.utc).isoformat()
-        state.intelligence_status = "UPDATED"
+        state.intelligence_status = "UPDATED" if mode == "SYNTHESISED" else "SOURCES_ONLY"
         state.last_error = None
-        record_event("GLOBAL_INTELLIGENCE_BRIEF", {"brief": state.intelligence, "model": OPENAI_MODEL, "updated_at": state.intelligence_updated_at})
-        return {"status":"UPDATED", "updated_at":state.intelligence_updated_at,
-                "brief":state.intelligence, "readiness":readiness()}
+        record_event("GLOBAL_INTELLIGENCE_BRIEF", {"brief": body, "model": llm.model_name(), "mode": mode,
+                     "sources": [{"ref": x["ref"], "url": x["url"], "published": x["published"]} for x in got["sources"]],
+                     "updated_at": state.intelligence_updated_at})
+        return {"status": state.intelligence_status, "updated_at": state.intelligence_updated_at,
+                "brief": body, "sources": got["sources"], "readiness": readiness()}
+    except HTTPException as e:
+        state.intelligence_status = "ERROR"; state.last_error = str(e.detail); raise
     except Exception as e:
-        state.intelligence_status = "ERROR"
-        state.last_error = str(e)
-        raise HTTPException(502, f"Global intelligence refresh failed: {str(e)}")
+        state.intelligence_status = "ERROR"; state.last_error = str(e)
+        raise HTTPException(502, f"Global intelligence refresh failed: {e}")
 
 @app.get("/api/intelligence/latest")
 def latest_intelligence():
@@ -297,30 +300,126 @@ async def market_ws(ws: WebSocket):
 
 @app.post("/api/research")
 def research(req: ResearchRequest):
-    if not OPENAI_API_KEY:
-        raise HTTPException(503, "AI research not configured. Set OPENAI_API_KEY locally.")
+    asset_label = {"both": "equities, commodities and currencies", "equities": "equities",
+                   "commodities": "commodities", "currencies": "currencies/FX"}.get(req.asset_class, req.asset_class)
+    focus = " ".join(x for x in (req.instruments, req.region) if x).strip() or "India"
+    queries = [f"{focus} {req.question[:80]}", f"{focus} news today", f"{focus} outlook {req.horizon}",
+               f"{focus} technical analysis support resistance"]
+    if req.asset_class in ("both", "commodities"):
+        queries.append(f"{focus} commodity crude gold price today")
+    if req.asset_class in ("both", "currencies"):
+        queries.append(f"{focus} USD INR currency today")
+    task = (f"Scope: {asset_label} | Region: {req.region or 'India'} | Instruments: {req.instruments or 'n/a'} | "
+            f"Horizon: {req.horizon}\nQuestion: {req.question}")
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=OPENAI_API_KEY)
-        asset_label = {"both": "equities, commodities and currencies", "equities": "equities", "commodities": "commodities", "currencies": "currencies/FX"}.get(req.asset_class, req.asset_class)
-        scope_parts = [f"Asset class: {asset_label}"]
-        if req.region: scope_parts.append(f"Region/venues: {req.region}")
-        if req.instruments: scope_parts.append(f"Instruments: {req.instruments}")
-        scope_parts.append(f"Horizon: {req.horizon}")
-        scope = " | ".join(scope_parts)
-        user_prompt = f"Scope — {scope}\n\nQuestion: {req.question}\n\nMarket context (user supplied):\n{req.market_context}"
-        response = client.responses.create(
-            model=OPENAI_MODEL,
-            tools=([{"type":"web_search"}] if AI_WEB_SEARCH_ENABLED else []),
-            input=[
-                {"role":"system","content":"You are a cautious Indian-market research assistant. Separate verified facts from hypotheses. Never invent prices, FII/DII numbers, news, or probabilities. Highlight missing timestamps and data. Do not issue guaranteed-return claims."},
-                {"role":"user","content":user_prompt}
-            ]
-        )
-        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "asset_class": req.asset_class, "region": req.region, "instruments": req.instruments, "horizon": req.horizon, "response": response.output_text, "model": OPENAI_MODEL})
-        return {"research":response.output_text,"model":OPENAI_MODEL}
+        body, got, mode = _research_brief(task, queries, "User context:\n" + req.market_context,
+                                          "day" if req.horizon == "intraday" else "week")
+        record_event("AD_HOC_AI_RESEARCH", {"question": req.question, "asset_class": req.asset_class,
+                     "instruments": req.instruments, "horizon": req.horizon, "response": body, "mode": mode,
+                     "model": llm.model_name(), "source_urls": [x["url"] for x in got["sources"]]})
+        return {"research": body, "model": llm.model_name(), "mode": mode, "sources": got["sources"],
+                "retrieved_at": got["retrieved_at"], "errors": got["errors"]}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(502, f"AI research request failed: {str(e)}")
+        raise HTTPException(502, f"Research request failed: {e}")
+
+@app.get("/api/research/health")
+def research_health():
+    try:
+        n = len(searxng.search("nifty", 3, None))
+        sx = {"ok": n > 0, "results": n}
+    except Exception as e:
+        sx = {"ok": False, "error": str(e)}
+    return {"searxng": sx, "llm_provider": llm.provider(), "llm_model": llm.model_name()}
+
+class OptionsRequest(BaseModel):
+    underlying: str = "NIFTY"
+    expiry: str | None = None            # YYYY-MM-DD; default = nearest expiry >= 2 days out
+    view: str = "auto"                   # auto | bullish | bearish | neutral | volatile
+    lots: int = Field(default=1, ge=1, le=50)
+    max_risk: float | None = None        # ₹ per structure; default = configured max risk per trade
+    min_oi: int = 1000
+    max_spread_pct: float = 6.0
+    min_pop: float = 0.30
+    lot_size: int | None = None
+    chain: list[dict] | None = None      # optional manual chain (testing / offline)
+    spot: float | None = None
+    dte_days: float | None = None
+
+@app.post("/api/options/analyze")
+async def options_analyze(req: OptionsRequest):
+    """Rank defined-risk options structures for a view. Analysis only — never places orders."""
+    from . import options as opt
+    from .upstox import option_chain, option_expiries
+    chain, spot, lot, dte, expiry = req.chain, req.spot, req.lot_size, req.dte_days, req.expiry
+    if chain is None:
+        try:
+            exps, lot_api = await option_expiries(req.underlying)
+            lot = lot or lot_api
+            today = datetime.now(timezone.utc).date()
+            if not expiry:
+                expiry = next((e for e in exps if (date.fromisoformat(e) - today).days >= 2), None)
+            if not expiry:
+                raise RuntimeError("No usable expiry returned by Upstox.")
+            chain, spot = await option_chain(req.underlying, expiry)
+            dte = (date.fromisoformat(expiry) - today).days + 0.5
+        except Exception as e:
+            raise HTTPException(503, f"Option chain unavailable: {e}")
+    if not (chain and spot and lot and dte is not None):
+        raise HTTPException(400, "Need chain, spot, lot_size and dte_days.")
+    view, conviction, why = req.view, 0.0, "user-specified view"
+    if view == "auto":
+        sym = req.underlying.upper()
+        series = next((v for k, v in state.tick_history.items() if sym in k.upper().replace(" ", "")), [])
+        det = opt.view_from_prices([h["ltp"] for h in series])
+        view, conviction, why = det["view"], det["conviction"], det["reason"]
+    max_risk = req.max_risk if req.max_risk is not None else float(state.cfg_max_risk_per_trade)
+    res = opt.analyze(chain, float(spot), float(dte), int(lot), view, conviction, max_risk, req.lots,
+                      req.min_oi, req.max_spread_pct, req.min_pop)
+    res.update({"underlying": req.underlying, "expiry": expiry, "view_reason": why, "max_risk_budget": max_risk})
+    record_event("OPTIONS_ANALYSIS", {"underlying": req.underlying, "expiry": expiry, "view": view,
+                 "top": [{"strategy": r["strategy"], "ev": r["ev"], "max_loss": r["max_loss"]} for r in res["results"][:3]]})
+    return res
+
+class BacktestRequest(BaseModel):
+    symbols: list[str] = ["RELIANCE", "HDFCBANK", "INFY"]   # NSE_EQ symbols; instrument keys looked up by caller if needed
+    instrument_keys: dict[str, str] = {}                     # optional symbol -> "NSE_EQ|INE..." key
+    from_date: str | None = None
+    to_date: str | None = None
+    interval: str = "1minute"
+    strategy: str = "ALL"
+    capital: float = 100000
+    slippage_bps: float = 2.0
+    max_trades_per_day: int = 5
+    candles: dict[str, list[list]] | None = None            # offline: {SYM: [[ts,o,h,l,c,v],...]}
+
+@app.post("/api/backtest/run")
+async def backtest_run(req: BacktestRequest):
+    """Replay live strategy code on history. Simulation only; results are not predictive."""
+    import asyncio
+    from . import backtest as bt
+    from .upstox import historical_candles
+    data = {}
+    if req.candles:
+        data = {k: [tuple(r) for r in v] for k, v in req.candles.items()}
+    else:
+        today = datetime.now(timezone.utc).date()
+        to_d = req.to_date or today.isoformat()
+        from_d = req.from_date or (today - timedelta(days=25)).isoformat()
+        missing = [x for x in req.symbols if x not in req.instrument_keys]
+        if missing:
+            raise HTTPException(400, f"Supply instrument_keys (Upstox ISIN keys, e.g. NSE_EQ|INE002A01018) for: {missing}, or pass candles inline.")
+        try:
+            for sym in req.symbols:
+                data[sym] = await historical_candles(req.instrument_keys[sym], req.interval, from_d, to_d)
+        except Exception as e:
+            raise HTTPException(503, f"Historical data unavailable: {e}")
+    if not any(data.values()):
+        raise HTTPException(400, "No candles to test.")
+    res = await asyncio.to_thread(bt.run, data, req.strategy, req.capital, None, req.slippage_bps, req.max_trades_per_day)
+    record_event("BACKTEST_RUN", {"params": res["params"], "overall": res["overall"]})
+    return res
 
 @app.post("/api/orders/paper")
 def paper_order(s: Signal):

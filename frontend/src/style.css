@@ -123,3 +123,43 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .modal-close{background:transparent;padding:4px;border:1px solid var(--border)}
 .modal-input{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:12px;font-size:15px;width:100%;margin:12px 0;letter-spacing:2px;font-family:monospace}
 .modal-actions{margin-top:4px;justify-content:flex-end}
+
+/* v3: options tab, sources, polish */
+.opt-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end;margin-top:12px}
+.opt-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
+.opt-form input,.opt-form select{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:10px}
+.opt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-top:12px}
+.opt-card{background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:14px}
+.opt-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.sources{margin-top:12px;font-size:12px}.sources summary{cursor:pointer;color:var(--muted)}
+.sources a{color:var(--accent)}.sources li{margin:6px 0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #79a9ff;outline-offset:2px}
+.panel,.metric{transition:border-color .15s}.panel:hover{border-color:#3a4d6e}
+
+/* ── v3 redesign ─────────────────────────────────────────────── */
+:root{--up:#35c77b;--down:#ff828b;--radius:16px;--shadow:0 8px 28px rgba(2,8,23,.35)}
+:root[data-theme="light"]{--shadow:0 6px 20px rgba(30,45,80,.10);--up:#17803f;--down:#c0243a}
+body{background:radial-gradient(1200px 600px at 10% -10%,rgba(37,99,235,.18),transparent 60%),radial-gradient(900px 500px at 100% 0,rgba(53,199,123,.08),transparent 55%),var(--bg);background-attachment:fixed;font-feature-settings:"tnum" 1,"cv11" 1;-webkit-font-smoothing:antialiased}
+.shell{max-width:1360px}
+h1{display:flex;align-items:center;gap:12px;letter-spacing:-.5px;font-size:32px}
+.brand-mark{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#2563eb,#35c77b);color:#fff;font-weight:800;font-size:20px;box-shadow:0 4px 14px rgba(37,99,235,.45)}
+.metric,.panel,.opt-card,.bt-card{border-radius:var(--radius);box-shadow:var(--shadow)}
+.metric{position:relative;overflow:hidden}
+.metric::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,#2563eb,#35c77b);opacity:.8}
+.metric strong{font-size:27px;letter-spacing:-.4px;font-variant-numeric:tabular-nums}
+.tab-bar{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);gap:6px;padding:8px 0;margin-bottom:20px;overflow-x:auto}
+.tab-btn{border-radius:10px;border:1px solid transparent;margin:0;padding:9px 16px;white-space:nowrap}
+.tab-btn.active{background:var(--accent);color:#fff;border-color:transparent;box-shadow:0 4px 14px rgba(37,99,235,.4)}
+:root[data-theme="light"] .tab-btn.active{color:#fff}
+button{transition:transform .08s,filter .15s,background .15s}button:not(:disabled):hover{filter:brightness(1.1)}button:not(:disabled):active{transform:translateY(1px)}
+table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-2)}
+.up{color:var(--up)}.down{color:var(--down)}.red{color:var(--down)}
+.warn{color:#e0a43a}
+.bt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-bottom:16px}
+.bt-card{background:var(--surface);border:1px solid var(--border);padding:16px}
+.bt-card h4{margin:0 0 6px;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted)}
+.bt-big{font-size:28px;font-weight:750;margin:4px 0 10px;font-variant-numeric:tabular-nums}
+.opt-form textarea{margin:0}
+.research-output{max-height:520px;overflow:auto}
+@media(max-width:850px){h1{font-size:26px}.metric strong{font-size:22px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}

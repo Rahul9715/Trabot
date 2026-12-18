@@ -50,8 +50,10 @@ def _vwap(history: list[dict]) -> float | None:
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
+_CLOCK = None   # backtests inject a callable returning the simulated IST time
+
 def _ist_now() -> datetime:
-    return datetime.now(IST)
+    return _CLOCK() if _CLOCK else datetime.now(IST)
 
 def _in_market_hours() -> bool:
     n = _ist_now()
@@ -64,7 +66,7 @@ def _has_pending(symbol: str) -> bool:
                for c in state.candidates.values())
 
 def _recent_exists(symbol: str, strategy_prefix: str, minutes: int = 10) -> bool:
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    cutoff = _ist_now().astimezone(timezone.utc) - timedelta(minutes=minutes)
     for c in state.candidates.values():
         if c["symbol"] != symbol:
             continue
@@ -109,9 +111,57 @@ def _candidate(symbol, instrument_key, side, entry, stop_loss, target, confidenc
         "review_2": {},
         "evidence": {"strategy": strategy, "entry_price": entry, "ltp_at_signal": entry},
         "status": "PENDING",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": _ist_now().astimezone(timezone.utc).isoformat(),
     }
 
+
+
+# ── Quality filters (fewer, better signals) ──────────────────────────────────
+MIN_TARGET_PCT = 0.25        # target must clear ~costs+slippage; smaller moves are noise
+STRONG_TREND_PCT = 0.15      # |EMA9-EMA21| spread above which mean-reversion fights the trend
+
+def _trend_spread_pct(history: list[dict]) -> float | None:
+    prices = [h["ltp"] for h in history]
+    f, s_ = _ema(prices, 9), _ema(prices, 21)
+    if f is None or s_ is None or s_ == 0:
+        return None
+    return (f - s_) / s_ * 100
+
+def _reject_reason(c: dict, history: list[dict]) -> str | None:
+    entry, target = c["entry"], c["target"]
+    if entry > 0 and abs(target - entry) / entry * 100 < MIN_TARGET_PCT:
+        return f"target {abs(target-entry)/entry*100:.2f}% < {MIN_TARGET_PCT}% min (costs/slippage)"
+    strat = c["strategy_version"]
+    spread = _trend_spread_pct(history)
+    if spread is not None and strat.startswith(("VWAP", "RSI")):
+        # mean-reversion: do not buy a falling knife / short a rocket in a strong trend
+        if c["side"] == "BUY" and spread < -STRONG_TREND_PCT:
+            return f"counter-trend BUY in strong downtrend (EMA spread {spread:.2f}%)"
+        if c["side"] == "SELL" and spread > STRONG_TREND_PCT:
+            return f"counter-trend SELL in strong uptrend (EMA spread {spread:.2f}%)"
+    if spread is not None and strat.startswith(("ORB", "EMA")):
+        # momentum/breakout: require trend agreement to cut false breakouts
+        if c["side"] == "BUY" and spread < 0:
+            return f"breakout BUY against EMA trend ({spread:.2f}%)"
+        if c["side"] == "SELL" and spread > 0:
+            return f"breakout SELL against EMA trend ({spread:.2f}%)"
+    return None
+
+def _store(c: dict, history: list[dict]) -> bool:
+    why = _reject_reason(c, history)
+    if why:
+        state.filtered_signals = (getattr(state, "filtered_signals", []) + [
+            {"at": c["created_at"], "symbol": c["symbol"], "strategy": c["strategy_version"],
+             "side": c["side"], "reason": why}])[-50:]
+        return False
+    spread = _trend_spread_pct(history)
+    if spread is not None:
+        aligned = (c["side"] == "BUY" and spread > 0) or (c["side"] == "SELL" and spread < 0)
+        if aligned:
+            c["confidence"] = round(min(95, c["confidence"] + 5), 1)
+            c["rationale"] += f" Trend filter: EMA9/21 spread {spread:+.2f}% agrees (+5 confidence)."
+    state.candidates[c["candidate_id"]] = c
+    return True
 
 # ── Strategy runners ─────────────────────────────────────────────────────────
 
@@ -157,7 +207,7 @@ def _run_orb(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
             f"Stop below ORB low at ₹{sl:.2f}. Target ₹{target:.2f} ({rr}:1 R:R). "
             f"First {state.orb_minutes}min range break strategy.",
             "ORB-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
     elif ltp < orb_low * (1 - bp):
         entry = ltp
@@ -176,7 +226,7 @@ def _run_orb(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
             f"Stop above ORB high at ₹{sl:.2f}. Target ₹{target:.2f} ({rr}:1 R:R). "
             f"First {state.orb_minutes}min range break strategy.",
             "ORB-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
 
 def _run_vwap(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
@@ -211,7 +261,7 @@ def _run_vwap(instrument_key: str, symbol: str, ltp: float, history: list[dict])
             f"Stop ₹{sl:.2f}. Target ₹{target:.2f} ({rr}:1 R:R). "
             f"Based on {len(today_hist)} intraday ticks.",
             "VWAP-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
     elif deviation > dev_pct:
         entry = ltp
@@ -230,7 +280,7 @@ def _run_vwap(instrument_key: str, symbol: str, ltp: float, history: list[dict])
             f"Stop ₹{sl:.2f}. Target ₹{target:.2f} ({rr}:1 R:R). "
             f"Based on {len(today_hist)} intraday ticks.",
             "VWAP-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
 
 def _run_rsi(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
@@ -262,7 +312,7 @@ def _run_rsi(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
             f"(threshold {state.rsi_oversold}). Selling pressure exhausted. "
             f"Entry ₹{entry:.2f}, Stop ₹{sl:.2f} ({sp*100:.1f}%), Target ₹{target:.2f}. {rr}:1 R:R.",
             "RSI-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
     elif rsi_prev >= state.rsi_overbought > rsi_now:
         entry = ltp
@@ -279,7 +329,7 @@ def _run_rsi(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
             f"(threshold {state.rsi_overbought}). Buying pressure exhausted. "
             f"Entry ₹{entry:.2f}, Stop ₹{sl:.2f} ({sp*100:.1f}%), Target ₹{target:.2f}. {rr}:1 R:R.",
             "RSI-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
 
 def _run_momentum(instrument_key: str, symbol: str, ltp: float, history: list[dict]):
@@ -315,7 +365,7 @@ def _run_momentum(instrument_key: str, symbol: str, ltp: float, history: list[di
             f"EMA{slow} ₹{ema_s_now:.2f} (spread {spread_pct:.3f}%). Upward momentum confirmed. "
             f"Entry ₹{entry:.2f}, Stop ₹{sl:.2f}, Target ₹{target:.2f}. {rr}:1 R:R.",
             "EMA-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
     elif ema_f_prev >= ema_s_prev and ema_f_now < ema_s_now:
         entry = ltp
@@ -332,7 +382,7 @@ def _run_momentum(instrument_key: str, symbol: str, ltp: float, history: list[di
             f"EMA{slow} ₹{ema_s_now:.2f} (spread {spread_pct:.3f}%). Downward momentum confirmed. "
             f"Entry ₹{entry:.2f}, Stop ₹{sl:.2f}, Target ₹{target:.2f}. {rr}:1 R:R.",
             "EMA-v2")
-        state.candidates[c["candidate_id"]] = c
+        _store(c, history)
 
 
 # ── Main dispatcher ──────────────────────────────────────────────────────────

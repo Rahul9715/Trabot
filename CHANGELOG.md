@@ -9,3 +9,11 @@
 - Added one-click daily lock reset without erasing cumulative P&L or re-enabling autonomy.
 - Added dashboard light/dark theme and candidate/audit panels.
 - Live order route remains deliberately disabled.
+
+## v2.1 (uncommitted dev build)
+- Research/intelligence now use SearXNG (docker, `SEARXNG_URL`) for evidence; synthesis via NVIDIA NIM (`NVIDIA_API_KEY`, OpenAI-compatible) with OpenAI fallback; sources-only mode when no LLM key.
+- New options engine (`backend/app/options.py`, `/api/options/analyze`): defined-risk structures, Black-Scholes IV/Greeks, lognormal POP/EV after charges, liquidity + risk-budget filters. Analysis only; no order placement.
+- Equity strategies: trend-regime filter, minimum-target filter, trend-alignment confidence boost; filtered signals kept in `state.filtered_signals`.
+- Frontend: Options and Backtest tabs, redesigned dashboard (sticky nav, KPI cards, tokens), research source list.
+- Backtest harness (`backend/app/backtest.py`, `/api/backtest/run`): replays live strategy code, next-bar fills, slippage, NSE costs, in/out-of-sample split.
+- Not validated: no backtest; POP/EV are model outputs, not guaranteed or calibrated returns. Option chain needs a live `UPSTOX_ACCESS_TOKEN`.

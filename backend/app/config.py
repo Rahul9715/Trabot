@@ -29,3 +29,10 @@ if UPSTOX_MODE not in {"sandbox", "live"}:
 AI_WEB_SEARCH_ENABLED = os.getenv("AI_WEB_SEARCH_ENABLED", "true").lower() == "true"
 
 INTELLIGENCE_MAX_AGE_MINUTES = int(os.getenv("INTELLIGENCE_MAX_AGE_MINUTES", "60"))
+
+# ── Research stack (SearXNG for evidence, NVIDIA NIM / OpenAI for synthesis) ──
+SEARXNG_URL = os.getenv("SEARXNG_URL", "http://127.0.0.1:8080").rstrip("/")
+SEARXNG_CACHE_SECONDS = int(os.getenv("SEARXNG_CACHE_SECONDS", "300"))
+NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "")
+NVIDIA_BASE_URL = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
+NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")

@@ -64,3 +64,66 @@ class UpstoxClient:
                          "Accept":"application/json","Content-Type":"application/json"})
             r.raise_for_status()
             return r.json()
+
+
+# ── Read-only market data (option chain). Never places orders. ───────────────
+INDEX_KEYS = {"NIFTY": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
+              "FINNIFTY": "NSE_INDEX|Nifty Fin Service", "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT"}
+
+
+def _data_token() -> str:
+    # Option-chain data needs a live data token; sandbox token only works on sandbox order APIs.
+    return UPSTOX_ACCESS_TOKEN or UPSTOX_SANDBOX_TOKEN or ""
+
+
+async def _get(path: str, params: dict):
+    tok = _data_token()
+    if not tok:
+        raise RuntimeError("No Upstox token: set UPSTOX_ACCESS_TOKEN (read-only market data).")
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.get(f"https://api.upstox.com/v2{path}", params=params,
+                        headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"})
+        r.raise_for_status()
+        return r.json().get("data", [])
+
+
+async def option_expiries(underlying: str):
+    """Returns (sorted expiry dates, lot_size) from the option contract list."""
+    key = INDEX_KEYS.get(underlying.upper(), underlying)
+    rows = await _get("/option/contract", {"instrument_key": key})
+    expiries = sorted({str(r["expiry"])[:10] for r in rows if r.get("expiry")})
+    lot = next((int(r["lot_size"]) for r in rows if r.get("lot_size")), None)
+    return expiries, lot
+
+
+async def option_chain(underlying: str, expiry: str):
+    """Normalise Upstox chain into [{strike, ce:{ltp,bid,ask,oi,volume,iv,key}, pe:{...}}] and spot."""
+    key = INDEX_KEYS.get(underlying.upper(), underlying)
+    rows = await _get("/option/chain", {"instrument_key": key, "expiry_date": expiry})
+    chain, spot = [], None
+
+    def q(side):
+        md, g = side.get("market_data", {}), side.get("option_greeks", {})
+        return {"ltp": md.get("ltp"), "bid": md.get("bid_price"), "ask": md.get("ask_price"),
+                "oi": md.get("oi"), "volume": md.get("volume"), "iv": g.get("iv"),
+                "key": side.get("instrument_key")}
+
+    for r in rows:
+        spot = r.get("underlying_spot_price") or spot
+        chain.append({"strike": float(r["strike_price"]), "ce": q(r.get("call_options", {})),
+                      "pe": q(r.get("put_options", {}))})
+    return sorted(chain, key=lambda x: x["strike"]), spot
+
+
+async def historical_candles(instrument_key: str, interval: str, from_date: str, to_date: str):
+    """Returns [(iso_ts, o, h, l, c, v)] ascending. interval e.g. '1minute','30minute','day'."""
+    import urllib.parse
+    k = urllib.parse.quote(instrument_key, safe="")
+    headers = {"Accept": "application/json"}
+    if _data_token():
+        headers["Authorization"] = f"Bearer {_data_token()}"
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.get(f"https://api.upstox.com/v2/historical-candle/{k}/{interval}/{to_date}/{from_date}", headers=headers)
+        r.raise_for_status()
+    rows = r.json().get("data", {}).get("candles", [])
+    return sorted([(x[0], x[1], x[2], x[3], x[4], x[5]) for x in rows], key=lambda x: x[0])
