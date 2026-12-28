@@ -40,5 +40,7 @@ expect "real orders are off by default" "Paper only." "$(sudo trabot live)"
 expect "the backend was told so" "LIVE_TRADING_ENABLED=false" \
   "$(sudo cat "/proc/$(systemctl show -p MainPID --value trabot)/environ" | tr '\0' '\n' | grep '^LIVE_TRADING_ENABLED')"
 
+alerts=$(sudo python3 -I -c 'import sys; sys.path.insert(0, "/usr/local/lib/trabot"); import healthcheck; print(healthcheck.check_trades() or "none")')
+expect "trade alerts can be read on the server" none "$alerts"
 sudo trabot status | tee /tmp/status
 grep -q '^OK\.' /tmp/status

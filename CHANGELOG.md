@@ -48,6 +48,10 @@
 - Added dashboard light/dark theme and candidate/audit panels.
 - Live order route remains deliberately disabled.
 
+## Unreleased: trade alerts by email
+- The server can email you while a trade needs attention, through a second Healthchecks.io check (`HEALTHCHECK_TRADES_URL`).
+- VWAP now uses the shares traded between two prices. The volume was read from the wrong place, so it was a plain average.
+
 ## v2.1 (uncommitted dev build)
 - Research/intelligence now use SearXNG (docker, `SEARXNG_URL`) for evidence; synthesis via NVIDIA NIM (`NVIDIA_API_KEY`, OpenAI-compatible) with OpenAI fallback; sources-only mode when no LLM key.
 - New options engine (`backend/app/options.py`, `/api/options/analyze`): defined-risk structures, Black-Scholes IV/Greeks, lognormal POP/EV after charges, liquidity + risk-budget filters. Analysis only; no order placement.
