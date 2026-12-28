@@ -591,3 +591,30 @@ def test_upstox_previous_close_comes_from_the_net_change():
     from app.stocks.data import previous_close
     assert previous_close({"last_price": 75.0, "net_change": -1.0}) == 76.0
     assert previous_close({"last_price": 75.0}) is None
+
+
+@pytest.mark.parametrize("case", ["bonus", "bonus, bars already adjusted", "crash", "no bars"])
+def test_a_bonus_after_a_missed_scan(world, case):
+    world.buy()
+    data = world.data["IN"]
+    for day in (5, 6):
+        for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+            data.bars[s] = trend(date(2027, 1, day), step=step)
+        if day == 5:
+            world.go("2027-01-05T17:00:00+05:30")
+    data.error = DataError("down")
+    world.go("2027-01-06T17:00:00+05:30")  # this scan fails
+    data.error = DataError("down") if case == "no bars" else None
+    close = data.bars["AAA"][-1].close
+    data.previous["AAA"] = close if case in ("crash", "no bars") else close * 0.75
+    if "adjusted" in case:
+        data.bars["AAA"] = [b._replace(open=b.open * .75, high=b.high * .75, low=b.low * .75, close=b.close * .75) for b in data.bars["AAA"]]
+    data.prices["AAA"] = close * 0.75
+    data.quotes = lambda symbols: {
+        s: Quote(data.prices[s], world.now, "test", previous=data.previous.get(s)) for s in symbols if s in data.prices}
+    world.desk._next_scan["IN"] = at("2027-01-08T00:00:00+05:30")
+    world.go("2027-01-07T09:16:00+05:30")
+    if case.startswith("bonus"):
+        assert "may be a split" in world.position()["frozen"]
+    else:
+        assert world.position() is None

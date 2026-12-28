@@ -43,6 +43,7 @@ FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
 JUMP = 0.30                             # a bigger move than this looks like a split
 ADJUSTED = 0.08                         # the previous close changed by this much overnight: a split or bonus
+ADJUSTED_RETRY = timedelta(minutes=5)   # after a failed look at one stock's own bars
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
 LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
@@ -63,6 +64,7 @@ class Desk:
         self.traded_elsewhere = lambda code: False  # live.py sets this, so a market is in one book at a time
         self.liquid = None  # api.py sets this: (market, day) -> every liquid stock, or None if not ready yet
         self._next_scan: dict[str, datetime] = {}
+        self._looked: dict[tuple, tuple] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         saved = store.get("settings")
         if self.book == "PAPER" and saved and not store.get("auto_strategy"):
@@ -593,8 +595,33 @@ class Desk:
             return False  # you already answered today
         scanned = self.store.one("SELECT MAX(session_day) d FROM scans WHERE market=?", market.code)["d"]
         if scanned != market.last_completed(market.session(today).open).day.isoformat():
-            return False  # the saved close is older than the quote's
+            return self._adjusted_since(market, p, q, scanned, today)
         return abs(q.previous / p["last_close"] - 1) > ADJUSTED
+
+    def _adjusted_since(self, market: Market, p: dict, q: Quote, scanned: str | None, today) -> bool:
+        """The same check after a missed scan, when the saved close is too old to compare. Reads the stock's own bars.
+
+        If they can't be read, the answer is no, so a real crash still sells.
+        """
+        key, now = (market.code, p["symbol"]), self.clock()
+        day, retry, answer = self._looked.get(key, (None, now, False))
+        if day == today and (retry is None or now < retry):
+            return answer
+        self._looked[key] = (today, now + ADJUSTED_RETRY, False)
+        last = market.last_completed(market.session(today).open).day
+        try:
+            bars = self.data[market.code].daily_bars([p["symbol"]], last - timedelta(days=30), last).get(p["symbol"])
+        except Exception:
+            log.exception("Could not check %s for a split", p["symbol"])
+            return False
+        if not bars or bars[-1].day != last:
+            return False
+        # The bars may still be as traded, or already adjusted. Then the close saved on its own day no longer matches.
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"])).isoformat()
+        then = next((b.close for b in bars if b.day.isoformat() == scanned and scanned >= opened), p["last_close"])
+        answer = max(abs(q.previous / bars[-1].close - 1), abs(then / p["last_close"] - 1)) > ADJUSTED
+        self._looked[key] = (today, None, answer)
+        return answer
 
     def _freeze(self, p: dict, price: float) -> None:
         """Pause a position. Its value stays at the last trusted price, so a split can't fake a loss."""
