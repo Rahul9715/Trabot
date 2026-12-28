@@ -1,6 +1,6 @@
 # Stock desk: Indian and US stocks
 
-Paper trading only. No code in `backend/app/stocks/` can place a real order.
+Paper trading is the default. Real orders are a separate switch with its own books: see [LIVE_TRADING.md](LIVE_TRADING.md).
 
 **The strategies aren't proven.** In backtests neither beat simply holding the same stocks, and both lost money in India from 2018 to 2022. Use the desk to collect paper results, not as a reason to fund an account.
 
@@ -95,7 +95,7 @@ The Stocks tab compares each market's paper results with holding an equal amount
 | Could be luck | Ahead of holding, but lost money or has under 95% confidence |
 | Ahead of holding | Made money, beat holding, and has at least 95% confidence |
 
-Confidence is the probabilistic Sharpe ratio of the daily difference from holding, checked against [QuantStats](https://github.com/ranaroussi/quantstats). It assumes days are independent, and trying many strategies until one passes makes it meaningless. A real but modest edge can take years to reach 95%. The score is information only: it doesn't switch anything on or off.
+Confidence is the probabilistic Sharpe ratio of the daily difference from holding, checked against [QuantStats](https://github.com/ranaroussi/quantstats). It assumes days are independent, and trying many strategies until one passes makes it meaningless. A real but modest edge can take years to reach 95%. The score is information only: it doesn't switch anything on or off. It always covers the paper desk, even while real money is on, and days when the paper desk is off still count.
 
 In the India backtests above, confidence was 1% to 2% for Momentum and 0.1% to 1.2% for Breakout, so all four runs would show **Behind holding**. That comparison averages daily watchlist returns, so its holding figures differ from the table's.
 

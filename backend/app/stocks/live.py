@@ -1,0 +1,419 @@
+"""Real-money desk. Same signals, limits and halt as the paper desk, but orders go to Upstox.
+
+It keeps its own database, so paper and real trades never mix. How an order is kept safe:
+  1. It is written to broker_orders before it is sent. The database allows one open order per stock.
+  2. It is sent once. If the answer is lost, the order is looked up by its tag, never resent.
+  3. It becomes a position only from the quantity and price that Upstox reports as filled.
+  4. If its outcome can't be established, the desk halts and asks the user.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import sqlite3
+import uuid
+from datetime import datetime, timedelta
+
+from .broker import BrokerRejected, BrokerUnknown, LoginNeeded, OrderState, UpstoxBroker
+from .costs import order_charges
+from .data import DataError, Quote
+from .engine import Desk, DeskError
+from .markets import MARKETS, Market
+from .store import Store, utcnow
+
+log = logging.getLogger("trabot.stocks.live")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS broker_orders (
+  id TEXT PRIMARY KEY, order_id TEXT, market TEXT NOT NULL, symbol TEXT NOT NULL, instrument_key TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('BUY','SELL')), qty REAL NOT NULL CHECK (qty > 0), limit_price REAL,
+  status TEXT NOT NULL CHECK (status IN ('SENDING','WORKING','DONE','FAILED')), broker_id TEXT,
+  filled_qty REAL NOT NULL DEFAULT 0, average_price REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '', session_day TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_order ON broker_orders (market, symbol)
+  WHERE status IN ('SENDING','WORKING');
+"""
+OPEN = "status IN ('SENDING','WORKING')"
+
+ORDER_LIFE = timedelta(seconds=90)     # cancel what hasn't filled by then
+LOOKUP_WAIT = timedelta(minutes=2)     # how long a sent order may take to show in the order book
+SELL_RETRY = timedelta(minutes=5)      # after a refused sale
+CLOSE_MARGIN = timedelta(minutes=2)    # an order sent too near the close could be queued for the next day
+HOLDINGS_LAG = timedelta(minutes=15)   # a new purchase may not show in holdings at once
+
+
+class LiveDesk(Desk):
+    book = "LIVE"
+
+    def __init__(self, store: Store, data: dict, fx, broker: UpstoxBroker, allowed: bool,
+                 max_order_inr: float, max_buys_per_day: int, **kwargs):
+        self.broker, self.allowed = broker, allowed
+        self.max_order_inr, self.max_buys_per_day = max_order_inr, max_buys_per_day
+        super().__init__(store, data, fx, **kwargs)
+
+    # ── the paper/real switch ───────────────────────────────────────────────
+    @property
+    def active(self) -> bool:
+        return self.allowed and bool(self.store.get("active", False))
+
+    @property
+    def is_on(self) -> bool:
+        return self.active and bool(self.store.get("on", False))
+
+    def switch(self, on: bool) -> None:
+        if on and not self.active:
+            raise DeskError("Switch to real money first.")
+        super().switch(on)
+        if not on:
+            self._cancel_buys()
+
+    def blockers(self) -> list[str]:
+        """What still stops the switch to real money, without asking Upstox."""
+        out = []
+        if not self.allowed:
+            out.append("Set LIVE_TRADING_ENABLED=true in the server's settings file and restart Trabot.")
+        if not self.broker.session.expires:
+            out.append("Log in to Upstox.")
+        if self.halted:
+            out.append(f"Clear the real-money halt: {self.halted}")
+        return out
+
+    def go_live(self, paper: Desk) -> None:
+        problems = self.blockers()
+        if problems:
+            raise DeskError(" ".join(problems))
+        first_time = self.store.get("settings") is None
+        limits = (paper if first_time else self).settings
+        for code in MARKETS:
+            missing = self.data[code].configured()
+            if limits.market(code).enabled and missing:
+                raise DeskError(missing)
+            if limits.market(code).enabled:
+                try:
+                    self.broker.funds(code)  # proves that the login works and the segment is active
+                except DataError as e:
+                    raise DeskError(f"{MARKETS[code].name} isn't ready: {e} Fix this, or turn off "
+                                    f"new trades for that market first.") from e
+        paper.switch(False)
+        with self.lock, self.store.tx():
+            if first_time:  # start from the paper limits, but always in approval mode
+                self.update_settings({**limits.model_dump(), "mode": "SEMI"})
+            self.store.put("active", True)
+            self.switch(True)
+
+    def go_paper(self) -> None:
+        """Stop new real trades. Real positions stay, and their stops keep running."""
+        self.store.put("active", False)
+        with self.store.tx():
+            self.store.put("on", False)
+            self._cancel_open("Switched to paper")
+        self._cancel_buys()
+        self._event_or_alert("IN", "STOCKS_BACK_TO_PAPER", {}, actor="user")
+
+    def halt(self, reason: str) -> None:
+        super().halt(reason)
+        self._cancel_buys()
+
+    def _cancel_buys(self) -> None:
+        """Ask Upstox to cancel working buys now. If this fails, the next cycle repeats it."""
+        for row in self.store.all("SELECT * FROM broker_orders WHERE side='BUY' AND status='WORKING'"):
+            self._try_cancel(row)
+
+    def _try_cancel(self, row: dict) -> None:
+        try:
+            self.broker.cancel(row["market"], row["broker_id"])
+        except DataError as e:  # it may have just filled; the next status check decides
+            log.warning("Cancel of %s not confirmed: %s", row["id"], e)
+
+    # ── the cycle ───────────────────────────────────────────────────────────
+    def open_orders(self, code: str | None = None) -> list[dict]:
+        return self.store.all(f"SELECT * FROM broker_orders WHERE {OPEN} AND market=COALESCE(?,market) "
+                              "ORDER BY created_at", code)
+
+    def cycle(self, code: str) -> None:
+        with self.lock:
+            self.store.put(f"heartbeat:{code}", self.clock().isoformat())  # also when there is nothing to do
+            held = self.store.all("SELECT symbol FROM positions WHERE market=?", code)
+            busy = held or self.open_orders(code)
+            if not self.active and not busy:
+                for alert in ("gate", "login"):
+                    self.store.clear(code, alert)
+                return
+            if not self.allowed:
+                self.store.alert(code, "gate", "Real orders are turned off on the server, so stops on real "
+                                               "positions aren't running", "ERROR")
+                return
+            self.store.clear(code, "gate")
+            if self.broker.session.expires:
+                self.store.clear(code, "login")
+            else:
+                self.store.alert(code, "login", "Log in to Upstox. Until then "
+                                 + ("stops on your real positions can't sell" if busy else "no real trades can be placed"),
+                                 "ERROR" if busy else "WARN")
+            try:
+                failed = [str(e) for row in self.open_orders(code) if (e := self._check_order(row))]
+                if failed:
+                    self.store.alert(code, "broker", f"Order status not confirmed: {failed[0]}", "ERROR")
+                else:
+                    self.store.clear(code, "broker")
+            except Exception as e:
+                self._fail(code, "broker", e)
+            self.store.run("DELETE FROM alerts WHERE market=? AND code LIKE 'buy:%' AND updated_at<?",
+                           code, (self.clock() - timedelta(days=1)).isoformat())
+            super().cycle(code)
+
+    def _check_order(self, row: dict) -> Exception | None:
+        """Bring one open order up to date. Returns the problem if Upstox can't say."""
+        market = MARKETS[row["market"]]
+        overnight = row["session_day"] != market.local_date(self.clock()).isoformat()
+        age = self.clock() - datetime.fromisoformat(row["created_at"])
+        try:
+            if row["status"] == "SENDING":
+                state, lookalikes = self.broker.find(row["market"], row["instrument_key"], row["side"],
+                                                     row["qty"], row["id"])
+                if state is None:
+                    if overnight or lookalikes:
+                        self._stuck(row)
+                    elif age > LOOKUP_WAIT:
+                        self._not_placed(row, "The order never reached Upstox")
+                    return None
+                self.store.run("UPDATE broker_orders SET status='WORKING', broker_id=?, updated_at=? WHERE id=? "
+                               "AND status='SENDING'", state.broker_id, utcnow(), row["id"])
+                row = {**row, "status": "WORKING", "broker_id": state.broker_id}
+            else:
+                state = self.broker.order(row["market"], row["broker_id"])
+        except LoginNeeded as e:
+            return e
+        except BrokerRejected as e:
+            if overnight:  # Upstox drops India orders at the end of the day
+                self._stuck(row)
+                return None
+            return e
+        except BrokerUnknown as e:
+            return e
+        if state.done:
+            try:
+                self._settle(row, state)
+            except DataError as e:
+                return e
+        elif overnight:
+            self._stuck(row)
+        elif age > ORDER_LIFE or (row["side"] == "BUY" and self._entries_stopped(row)):
+            self._try_cancel(row)
+        return None
+
+    def _entries_stopped(self, row: dict) -> bool:
+        return bool(not self.is_on or self.halted or self.store.get(f"lock:{row['market']}") == row["session_day"])
+
+    def _stuck(self, row: dict) -> None:
+        self.store.alert(row["market"], f"stuck:{row['id']}",
+                         f"Trabot can't confirm what happened to the order to {row['side'].lower()} {row['qty']:g} "
+                         f"{row['symbol']}. Check it in Upstox, then enter what was filled under Orders sent to Upstox.", "ERROR")
+        if not self.halted:
+            self.halt(f"The outcome of a real {row['symbol']} order is unknown")
+
+    # ── order results ───────────────────────────────────────────────────────
+    def _settle(self, row: dict, state: OrderState) -> None:
+        filled = min(state.filled, row["qty"])
+        if filled <= 0 and state.status == "complete":
+            raise DataError(f"Upstox says the {row['symbol']} order is complete but shows no filled quantity")
+        if filled <= 0:
+            self._not_placed(row, state.message or f"Upstox: order {state.status}")
+            return
+        if state.average_price <= 0:
+            raise DataError(f"Upstox shows no fill price yet for {row['symbol']}")
+        code, price = row["market"], round(state.average_price, 4)
+        q = Quote(price, self.clock(), "Upstox fill")
+        position = self.store.one("SELECT * FROM positions WHERE market=? AND symbol=?", code, row["symbol"])
+        if row["side"] == "SELL" and not position:
+            raise DataError(f"A {row['symbol']} sale filled, but Trabot holds no such position")
+        with self.store.tx() as c:
+            if c.execute(f"UPDATE broker_orders SET status='DONE', filled_qty=?, average_price=?, message=?, "
+                         f"updated_at=? WHERE id=? AND {OPEN}",
+                         (filled, price, state.message, utcnow(), row["id"])).rowcount != 1:
+                return
+            if row["side"] == "BUY":
+                order = dict(c.execute("SELECT * FROM orders WHERE id=?", (row["order_id"],)).fetchone())
+                fee = order_charges(code, "BUY", price, filled)
+                c.execute("UPDATE orders SET status='FILLED', qty=?, note=?, updated_at=? WHERE id=?",
+                          (filled, "" if filled >= row["qty"] - 1e-9 else f"Part filled: {filled:g} of {row['qty']:g}",
+                           utcnow(), order["id"]))
+                self._open_position(c, order, filled, price, fee, q, row["session_day"])
+            else:
+                self._book_sell(MARKETS[code], position, filled, price, q, row["reason"], ref=f":{row['id']}")
+        for alert in (f"stuck:{row['id']}", f"{row['side'].lower()}:{row['symbol']}"):
+            self.store.clear(code, alert)
+        if row["side"] == "BUY":
+            self._event_or_alert(code, "STOCKS_LIVE_BUY", {
+                "market": code, "symbol": row["symbol"], "qty": filled, "price": price,
+                "broker_id": state.broker_id}, entity_id=row["order_id"])
+
+    def _not_placed(self, row: dict, message: str) -> None:
+        """The order ended with nothing filled."""
+        if "edis" in message.lower() or "tpin" in message.lower():
+            message += " Turn on DDPI in your Upstox profile so Trabot can sell."
+        with self.store.tx() as c:
+            if c.execute(f"UPDATE broker_orders SET status='FAILED', message=?, updated_at=? WHERE id=? AND {OPEN}",
+                         (message, self.clock().isoformat(), row["id"])).rowcount != 1:
+                return
+            c.execute("UPDATE orders SET status='REJECTED', note=?, updated_at=? WHERE id=? AND status='SENT'",
+                      (message, utcnow(), row["order_id"]))
+        self.store.clear(row["market"], f"stuck:{row['id']}")
+        if row["side"] == "SELL":
+            self.store.alert(row["market"], f"sell:{row['symbol']}",
+                             f"{row['symbol']} was NOT sold and is still held. {message}", "ERROR")
+        else:
+            self.store.alert(row["market"], f"buy:{row['symbol']}", f"{row['symbol']} was not bought. {message}")
+        self._event_or_alert(row["market"], "STOCKS_LIVE_ORDER_FAILED", {
+            "symbol": row["symbol"], "side": row["side"], "message": message}, entity_id=row["id"])
+
+    # ── sending ─────────────────────────────────────────────────────────────
+    def _key(self, market: Market, symbol: str) -> str:
+        if market.code == "US":
+            return f"US_EQ|{symbol}"
+        key = self.data["IN"].keys().get(symbol)
+        if not key:
+            raise DataError(f"Upstox has no NSE instrument called {symbol}")
+        return key
+
+    def _near_close(self, market: Market) -> bool:
+        return market.current_session(self.clock() + CLOSE_MARGIN) is None
+
+    def _missing_shares(self, market: Market, p: dict) -> str | None:
+        """Why Upstox disagrees with a position, if it holds fewer shares than Trabot expects."""
+        held = self.broker.shares(market.code, self._key(market, p["symbol"]))
+        if held >= p["qty"] - 1e-6 or self.clock() - datetime.fromisoformat(p["opened_at"]) < HOLDINGS_LAG:
+            self.store.clear(market.code, f"shares:{p['symbol']}")
+            return None
+        return (f"Upstox holds {held:g} {p['symbol']} but Trabot expected {p['qty']:g}. If you sold some yourself, "
+                "record that sale at the top of the Stocks tab.")
+
+    def _manage(self, market: Market, p: dict, q: Quote | None) -> None:
+        if any(o["symbol"] == p["symbol"] for o in self.open_orders(market.code)):
+            return  # an order for this stock is already at Upstox
+        super()._manage(market, p, q)
+
+    def _enter(self, market: Market, o: dict, q: Quote | None, day: str) -> None:
+        if self.open_orders(market.code):  # one at a time, so cash and position limits always hold
+            return self._wait(o, "Waiting: another real order is still open")
+        super()._enter(market, o, q, day)
+
+    def _buy(self, market: Market, o: dict, q: Quote, day: str, price: float, qty: float) -> None:
+        code, symbol = market.code, o["symbol"]
+        if self._near_close(market):
+            return self._wait(o, "Waiting: too close to the end of the session")
+        sent = self.store.one("SELECT COUNT(*) n FROM broker_orders WHERE side='BUY' AND created_at>=?",
+                              (self.clock() - timedelta(hours=24)).isoformat())["n"]
+        if sent >= self.max_buys_per_day:
+            return self._reject(o, f"Server limit of {self.max_buys_per_day} real buy orders in 24 hours reached")
+        tick = (self.data["IN"].tick(symbol) or 0.05) if code == "IN" else (0.01 if price >= 1 else 0.0001)
+        # Round up to a valid price step, but never above the limit that was approved.
+        limit = round(min(math.ceil(price / tick - 1e-9), math.floor(o["limit_price"] / tick + 1e-9)) * tick, 4)
+        value = qty * limit
+        if value * self.fx_rate(code) > self.max_order_inr:
+            return self._reject(o, f"Above the server's limit of ₹{self.max_order_inr:,.0f} for one real order")
+        for p in self.store.all("SELECT * FROM positions WHERE market=?", code):
+            problem = self._missing_shares(market, p)
+            if problem:
+                self.store.alert(code, f"shares:{p['symbol']}", problem, "ERROR")
+                return self.halt(f"{p['symbol']} share count doesn't match Upstox")
+        funds, need = self.broker.funds(code), value + order_charges(code, "BUY", limit, qty)
+        if funds < need:
+            return self._wait(o, f"Waiting: Upstox has {funds:,.2f} {market.currency} ready, "
+                                 f"this trade needs {need:,.2f}")
+        self._send(market, "BUY", symbol, qty, limit, o["rationale"], day, o)
+
+    def _sell(self, market: Market, p: dict, q: Quote, reason: str) -> None:
+        """Send a market order for the whole position. It stays open until Upstox confirms the sale."""
+        code, symbol = market.code, p["symbol"]
+        # Remember the reason, so the exit is finished even if the price recovers.
+        self.store.run("UPDATE positions SET exit_reason=COALESCE(exit_reason,?) WHERE market=? AND symbol=?",
+                       reason, code, symbol)
+        last = self.store.one("SELECT updated_at FROM broker_orders WHERE market=? AND symbol=? AND side='SELL' "
+                              "AND status='FAILED' ORDER BY updated_at DESC LIMIT 1", code, symbol)
+        if last and self.clock() - datetime.fromisoformat(last["updated_at"]) < SELL_RETRY:
+            return
+        if self._near_close(market):
+            self.store.alert(code, f"sell:{symbol}", f"{symbol} will be sold at the next open: too close to the "
+                                                     "end of the session", "ERROR")
+            return
+        try:
+            problem = self._missing_shares(market, p)
+        except LoginNeeded:
+            raise
+        except DataError as e:  # a failed holdings check must not hold up a stop
+            log.warning("Holdings not checked before selling %s: %s", symbol, e)
+            problem = None
+        if problem:
+            self.store.alert(code, f"shares:{symbol}", problem, "ERROR")
+            if not self.halted:
+                self.halt(f"{symbol} share count doesn't match Upstox")
+            return
+        self._send(market, "SELL", symbol, p["qty"], None, reason, market.local_date(self.clock()).isoformat(), None)
+
+    def _send(self, market: Market, side: str, symbol: str, qty: float, limit: float | None, reason: str,
+              day: str, order: dict | None) -> None:
+        code, key, tag = market.code, self._key(market, symbol), "tb" + uuid.uuid4().hex[:18]
+        self.broker.session.token()  # no login: stop here, before anything is recorded
+        intent = {"market": code, "symbol": symbol, "side": side, "qty": qty, "limit": limit, "reason": reason}
+        if order:
+            self._event("STOCKS_LIVE_ORDER_SENDING", intent, entity_id=tag)  # raises: no audit, no entry
+        else:
+            self._event_or_alert(code, "STOCKS_LIVE_ORDER_SENDING", intent, entity_id=tag)
+        now = self.clock().isoformat()
+        try:
+            with self.store.tx() as c:
+                if order and (not self.is_on or self.halted or c.execute(
+                        "UPDATE orders SET status='SENT', qty=?, note='', updated_at=? WHERE id=? AND "
+                        "status='APPROVED'", (qty, now, order["id"])).rowcount != 1):
+                    return
+                c.execute("INSERT INTO broker_orders (id,order_id,market,symbol,instrument_key,side,qty,limit_price,"
+                          "status,reason,session_day,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'SENDING',?,?,?,?)",
+                          (tag, order and order["id"], code, symbol, key, side, qty, limit, reason, day, now, now))
+        except sqlite3.IntegrityError:
+            return  # another order for this stock is open
+        row = self.store.one("SELECT * FROM broker_orders WHERE id=?", tag)
+        try:
+            broker_id = self.broker.place(code, key, side, qty, limit, tag)
+        except BrokerRejected as e:
+            self._not_placed(row, str(e))
+            return
+        except Exception as e:
+            log.exception("Order %s has no clear answer", tag)
+            self.store.alert(code, "broker", f"No clear answer for the {symbol} order, so Trabot is looking it up: {e}",
+                             "ERROR")
+            return
+        self.store.run("UPDATE broker_orders SET status='WORKING', broker_id=?, updated_at=? WHERE id=? AND "
+                       "status='SENDING'", broker_id, now, tag)
+        self.store.clear(code, f"{side.lower()}:{symbol}")
+        if order and self._entries_stopped(row):  # halted while the order was on its way
+            self._try_cancel({**row, "broker_id": broker_id})
+
+    # ── corrections by the user ─────────────────────────────────────────────
+    def resolve_order(self, order_id: str, filled: float, price: float) -> None:
+        """Record the outcome of an order that Trabot couldn't confirm, as shown in Upstox."""
+        with self.lock:
+            row = self.store.one(f"SELECT * FROM broker_orders WHERE id=? AND {OPEN}", order_id)
+            if not row or not self.store.one("SELECT 1 FROM alerts WHERE code=?", f"stuck:{order_id}"):
+                raise DeskError("That order doesn't need your input.")
+            if not 0 <= filled <= row["qty"] or (filled > 0 and price <= 0):
+                raise DeskError(f"Enter a quantity from 0 to {row['qty']:g} and the average price.")
+            if MARKETS[row["market"]].round_quantity(filled) != filled:
+                raise DeskError("Enter whole shares, or up to 4 decimals for US stocks.")
+            self._event("STOCKS_LIVE_ORDER_RESOLVED", {"symbol": row["symbol"], "filled": filled, "price": price},
+                        actor="user", entity_id=order_id)
+            self._settle(row, OrderState(row["broker_id"] or "", "entered by you", filled, price, "Entered by you"))
+
+    def record_outside_sale(self, code: str, symbol: str, qty: float, price: float) -> None:
+        """Record shares the user sold in Upstox, so the books match again."""
+        with self.lock:
+            p = self._position(code, symbol)
+            if any(o["symbol"] == symbol for o in self.open_orders(code)):
+                raise DeskError("Wait until the open order for this stock has finished.")
+            if not 0 < qty <= p["qty"] or price <= 0 or MARKETS[code].round_quantity(qty) != qty:
+                raise DeskError(f"Enter a quantity up to {p['qty']:g} and the price you sold at.")
+            self._event("STOCKS_LIVE_OUTSIDE_SALE", {"market": code, "symbol": symbol, "qty": qty, "price": price},
+                        actor="user")
+            self._book_sell(MARKETS[code], p, qty, price, Quote(price, self.clock(), "Entered by you"),
+                            "Sold by you in Upstox", ref=f":{uuid.uuid4().hex}")
+            self.store.clear(code, f"shares:{symbol}")

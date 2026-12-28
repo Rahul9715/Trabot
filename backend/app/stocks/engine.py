@@ -49,6 +49,8 @@ class DeskError(ValueError):
 
 
 class Desk:
+    book = "PAPER"  # live.py overrides this, and how orders are executed
+
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
         self.lock = threading.RLock()
@@ -57,6 +59,9 @@ class Desk:
         problems = store.reconcile()
         if problems:
             self.halt("Saved positions don't match the fill history: " + "; ".join(problems))
+
+    def _event(self, kind: str, payload: dict, **extra) -> None:
+        record_event(kind, {"book": self.book, **payload}, **extra)
 
     # ── settings and controls ───────────────────────────────────────────────
     @property
@@ -67,7 +72,7 @@ class Desk:
     def update_settings(self, changes: dict) -> DeskSettings:
         with self.store.tx():
             old, new = self.settings, self.settings.patched(changes)
-            record_event("STOCKS_SETTINGS_CHANGED", {"changes": changes}, actor="user")
+            self._event("STOCKS_SETTINGS_CHANGED", {"changes": changes}, actor="user")
             self.store.put("settings", new.model_dump())
             for code in MARKETS:
                 self._fund(code, new.market(code).capital)
@@ -89,7 +94,7 @@ class Desk:
         if on and self.halted:
             raise DeskError("The desk is halted. Clear the halt first.")
         if on:
-            record_event("STOCKS_DESK_ON", {}, actor="user")
+            self._event("STOCKS_DESK_ON", {}, actor="user")
         with self.store.tx():
             if on and self.halted:
                 raise DeskError("The desk was halted just now.")
@@ -100,7 +105,7 @@ class Desk:
             else:
                 self._cancel_open("Desk turned off")
         if not on:
-            record_event("STOCKS_DESK_OFF", {}, actor="user")
+            self._event("STOCKS_DESK_OFF", {}, actor="user")
 
     def _rescan(self, code: str) -> None:
         """Repeat the latest scan, so a change applies to the next session instead of the one after."""
@@ -114,7 +119,7 @@ class Desk:
             self.store.put("on", False)
             self._cancel_open("Desk halted")
         try:
-            record_event("STOCKS_DESK_HALTED", {"reason": reason})
+            self._event("STOCKS_DESK_HALTED", {"reason": reason})
         except Exception:
             log.exception("The halt is active, but it could not be written to the audit ledger")
 
@@ -123,7 +128,7 @@ class Desk:
         problems = self.store.reconcile()
         if problems:
             raise DeskError("Can't clear the halt: " + "; ".join(problems))
-        record_event("STOCKS_HALT_CLEARED", {"was": self.halted}, actor="user")
+        self._event("STOCKS_HALT_CLEARED", {"was": self.halted}, actor="user")
         with self.store.tx():
             self.store.put("halt", None)
             self.store.put("peak_pnl", self.total_pnl())
@@ -141,7 +146,7 @@ class Desk:
             raise DeskError("That order doesn't exist.")
         if approve and (self.halted or not self.is_on):
             raise DeskError("Turn the desk on before approving trades.")
-        record_event("STOCKS_ORDER_APPROVED" if approve else "STOCKS_ORDER_DECLINED",
+        self._event("STOCKS_ORDER_APPROVED" if approve else "STOCKS_ORDER_DECLINED",
                      {"symbol": order["symbol"]}, actor="user", entity_id=order_id)
         # An approved order can still be declined until it fills.
         allowed = ("PROPOSED",) if approve else ("PROPOSED", "APPROVED")
@@ -157,7 +162,7 @@ class Desk:
         """Sell at the next fresh quote while the market is open."""
         if self._position(market, symbol)["frozen"]:
             raise DeskError("Confirm the suspected split first, so the sale uses the right share count.")
-        record_event("STOCKS_CLOSE_REQUESTED", {"market": market, "symbol": symbol}, actor="user")
+        self._event_or_alert(market, "STOCKS_CLOSE_REQUESTED", {"market": market, "symbol": symbol}, actor="user")
         self.store.run("UPDATE positions SET exit_reason='Closed by you' WHERE market=? AND symbol=?",
                        market, symbol)
 
@@ -173,7 +178,7 @@ class Desk:
             if qty <= 0:
                 raise DeskError("That ratio leaves no whole shares.")
             price = self.store.get(f"suspect:{market}:{symbol}", p["mark"])
-            record_event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor="user")
+            self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor="user")
             with self.store.tx() as c:
                 c.execute("UPDATE positions SET qty=?, entry=entry/?, stop=stop/?, high_close=high_close/?, "
                           "last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
@@ -477,7 +482,7 @@ class Desk:
                 self.store.put(f"lock:{code}", day)
                 self.store.run("UPDATE orders SET status='CANCELLED', note='Daily loss limit reached', updated_at=? "
                                "WHERE market=? AND status IN ('PROPOSED','APPROVED')", utcnow(), code)
-            record_event("STOCKS_DAILY_LOSS_LOCK", {"market": code, "day": day, "limit_inr": cfg.daily_loss_limit})
+            self._event("STOCKS_DAILY_LOSS_LOCK", {"market": code, "day": day, "limit_inr": cfg.daily_loss_limit})
         pnl = self.total_pnl()
         peak = max(self.store.get("peak_pnl", 0.0), pnl)
         self.store.put("peak_pnl", peak)
@@ -489,8 +494,7 @@ class Desk:
         cfg, rate = desk.market(code), self.fx_rate(code)
 
         def wait(note: str) -> None:
-            self.store.run("UPDATE orders SET note=?, updated_at=? WHERE id=? AND status='APPROVED'",
-                           note, utcnow(), o["id"])
+            self._wait(o, note)
 
         if not self.is_on or self.halted or not cfg.enabled or self.store.get(f"lock:{code}") == day:
             return
@@ -506,8 +510,8 @@ class Desk:
             return self._reject(o, "Already holding this stock")
         if len(held) >= cfg.max_positions:
             return wait("Waiting: all position slots are in use")
-        entered = self.store.one("SELECT COUNT(*) n FROM orders WHERE market=? AND side='BUY' AND status='FILLED' "
-                                 "AND session_day=?", code, day)["n"]
+        entered = self.store.one("SELECT COUNT(*) n FROM orders WHERE market=? AND side='BUY' "
+                                 "AND status IN ('SENT','FILLED') AND session_day=?", code, day)["n"]
         if entered >= cfg.max_entries_per_day:
             return self._reject(o, "Daily entry limit reached")
         price = round(max(q.price, q.ask or 0) * (1 + desk.slippage_bps / 1e4), 4)
@@ -518,60 +522,89 @@ class Desk:
                              account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
         if size.reason:
             return self._reject(o, size.reason)
-        qty = min(size.qty, o["qty"])
+        self._buy(market, o, q, day, price, min(size.qty, o["qty"]))
+
+    def _buy(self, market: Market, o: dict, q: Quote, day: str, price: float, qty: float) -> None:
+        """Paper fill at the given price."""
+        code, symbol = market.code, o["symbol"]
         fee = order_charges(code, "BUY", price, qty)
         # Audit first: if the ledger can't be written, this raises and there is no entry.
-        record_event("STOCKS_PAPER_BUY", {"market": code, "symbol": symbol, "qty": qty, "price": price,
+        self._event("STOCKS_PAPER_BUY", {"market": code, "symbol": symbol, "qty": qty, "price": price,
                                           "charges": fee, "quote_at": q.at, "source": q.source}, entity_id=o["id"])
         now = utcnow()
         with self.store.tx() as c:
             if c.execute("UPDATE orders SET status='FILLED', qty=?, note='', updated_at=? "
                          "WHERE id=? AND status='APPROVED'", (qty, now, o["id"])).rowcount == 1 \
                     and self.store.cash(code, day) >= qty * price + fee:
-                self._record_fill(c, o["id"], code, symbol, qty, price, fee, q, day)
-                c.execute("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
-                          (code, symbol, qty, price, fee, price - o["stop_distance"], price, q.price, q.price,
-                           q.at.isoformat(), o["strategy"], now))
+                self._open_position(c, o, qty, price, fee, q, day)
                 return
             c.execute("UPDATE orders SET status='CANCELLED', note='Settled cash changed' "
                       "WHERE id=? AND status='FILLED'", (o["id"],))
-        record_event("STOCKS_PAPER_BUY_ABANDONED", {"market": code, "symbol": symbol,
+        self._event("STOCKS_PAPER_BUY_ABANDONED", {"market": code, "symbol": symbol,
                      "reason": "Cancelled, or cash withdrawn, just before the fill"}, entity_id=o["id"])
+
+    def _open_position(self, c, o: dict, qty: float, price: float, fee: float, q: Quote, day: str) -> None:
+        self._record_fill(c, o["id"], o["market"], o["symbol"], qty, price, fee, q, day)
+        c.execute("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
+                  (o["market"], o["symbol"], qty, price, fee, price - o["stop_distance"], price, q.price, q.price,
+                   q.at.isoformat(), o["strategy"], self.clock().isoformat()))
+
+    def _wait(self, o: dict, note: str) -> None:
+        self.store.run("UPDATE orders SET note=?, updated_at=? WHERE id=? AND status='APPROVED'",
+                       note, utcnow(), o["id"])
 
     def _reject(self, o: dict, note: str) -> None:
         self.store.run("UPDATE orders SET status='REJECTED', note=?, updated_at=? WHERE id=? AND status='APPROVED'",
                        note, utcnow(), o["id"])
 
     def _sell(self, market: Market, p: dict, q: Quote, reason: str) -> None:
-        code, symbol = market.code, p["symbol"]
+        """Paper fill of the whole position."""
         price = round(min(q.price, q.bid or q.price) * (1 - self.settings.slippage_bps / 1e4), 4)
-        fee = order_charges(code, "SELL", price, p["qty"])
-        net = (price - p["entry"]) * p["qty"] - fee - p["entry_charges"]
+        self._book_sell(market, p, p["qty"], price, q, reason)
+
+    def _book_sell(self, market: Market, p: dict, qty: float, price: float, q: Quote, reason: str,
+                   ref: str = "") -> None:
+        """Record a sale of all or part of a position. ref tells several sales of one position apart."""
+        code, symbol = market.code, p["symbol"]
+        fee = order_charges(code, "SELL", price, qty)
+        entry_fee = p["entry_charges"] * qty / p["qty"]
+        net = (price - p["entry"]) * qty - fee - entry_fee
         order_id, now = uuid.uuid4().hex, utcnow()
         today = market.local_date(self.clock())
         with self.store.tx() as c:
-            if c.execute("DELETE FROM positions WHERE market=? AND symbol=?", (code, symbol)).rowcount != 1:
+            if qty >= p["qty"] - 1e-9:
+                changed = c.execute("DELETE FROM positions WHERE market=? AND symbol=?", (code, symbol)).rowcount
+            else:
+                changed = c.execute("UPDATE positions SET qty=ROUND(qty-?,9), entry_charges=entry_charges-? "
+                                    "WHERE market=? AND symbol=?", (qty, entry_fee, code, symbol)).rowcount
+            if changed != 1:
                 return
             c.execute("INSERT INTO orders (id,idem_key,market,symbol,side,qty,status,strategy,session_day,rationale,"
                       "created_at,updated_at) VALUES (?,?,?,?,'SELL',?,'FILLED',?,?,?,?,?)",
-                      (order_id, f"{code}:{symbol}:{p['opened_at']}:SELL", code, symbol, p["qty"], p["strategy"],
+                      (order_id, f"{code}:{symbol}:{p['opened_at']}:SELL{ref}", code, symbol, qty, p["strategy"],
                        today.isoformat(), reason, now, now))
             # Sale money settles on the next trading day in both markets.
-            self._record_fill(c, order_id, code, symbol, -p["qty"], price, fee, q,
+            self._record_fill(c, order_id, code, symbol, -qty, price, fee, q,
                               market.next_session(today).day.isoformat())
             c.execute("INSERT INTO trades (market,symbol,strategy,qty,entry,exit,charges,net,opened_at,closed_at,reason)"
                       " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                      (code, symbol, p["strategy"], p["qty"], p["entry"], price, round(fee + p["entry_charges"], 2),
+                      (code, symbol, p["strategy"], qty, p["entry"], price, round(fee + entry_fee, 2),
                        round(net, 2), p["opened_at"], now, reason))
         # An exit lowers risk, so an audit failure is reported but doesn't block it.
+        self._event_or_alert(code, f"STOCKS_{self.book}_SELL",
+                             {"market": code, "symbol": symbol, "qty": qty, "price": price, "charges": fee,
+                              "net": round(net, 2), "reason": reason, "quote_at": q.at, "source": q.source},
+                             entity_id=order_id)
+
+    def _event_or_alert(self, code: str, kind: str, payload: dict, **extra) -> None:
+        """Audit something that has already happened, or that must happen even if the ledger is down."""
         try:
-            record_event("STOCKS_PAPER_SELL", {"market": code, "symbol": symbol, "qty": p["qty"], "price": price,
-                                               "charges": fee, "net": round(net, 2), "reason": reason,
-                                               "quote_at": q.at, "source": q.source}, entity_id=order_id)
+            self._event(kind, payload, **extra)
             self.store.clear(code, "audit")
         except Exception:
-            log.exception("Exit filled but not audited")
-            self.store.alert(code, "audit", f"The {symbol} exit was filled but not written to the audit ledger", "ERROR")
+            log.exception("%s was not audited", kind)
+            self.store.alert(code, "audit", f"{payload.get('symbol', 'An event')}: {kind} was not written to the "
+                                            "audit ledger", "ERROR")
 
     @staticmethod
     def _record_fill(c, order_id, code, symbol, signed_qty, price, fee, q: Quote, settles_on: str) -> None:

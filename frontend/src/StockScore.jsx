@@ -17,7 +17,7 @@ export function StockScore({call}){
     load();const t=setInterval(load,60000);return()=>clearInterval(t);
   },[]);
   return <section className="panel">
-    <div className="panel-title"><span>Is it beating buy-and-hold?</span></div>
+    <div className="panel-title"><span>Is it beating buy-and-hold?</span><span className="pill">Paper results</span></div>
     {err&&<div className="error" role="alert">{err}</div>}
     {!markets?!err&&<p className="muted">Loading…</p>:
     <div className="table-wrap"><table>

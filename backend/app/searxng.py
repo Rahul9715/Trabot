@@ -26,7 +26,7 @@ def search(query: str, n: int = 6, time_range: str | None = "day",
         "snippet": (x.get("content") or "")[:400],
         "published": x.get("publishedDate"), "engine": x.get("engine"),
         "query": query, "retrieved_at": got,
-    } for x in r.json().get("results", [])[:n]]
+    } for x in r.json().get("results", []) if str(x.get("url", "")).startswith(("https://", "http://"))][:n]
     _cache[key] = (time.time(), out)
     return out
 

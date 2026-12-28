@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: real orders for the stock desk
+- The Stocks tab can switch between paper and real money. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
+- Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
+- The Upstox login page no longer shows the access token. It is saved in a private file on the server.
+- Removed the old "Real money" pop-up, which only changed a label. The header now shows the stock desk's real state.
+- Limits reject Infinity and NaN.
+
 ## Unreleased: stock desk for India and the US
 - Added a paper desk for NSE and US stocks (`backend/app/stocks/`, Stocks tab, `/api/stocks`): daily momentum and breakout signals, approval or automatic mode, trailing stops, and per-market limits.
 - Orders, fills, cash and positions survive a restart and are checked against the fill history on start.
@@ -24,3 +31,4 @@
 - Frontend: Options and Backtest tabs, redesigned dashboard (sticky nav, KPI cards, tokens), research source list.
 - Backtest harness (`backend/app/backtest.py`, `/api/backtest/run`): replays live strategy code, next-bar fills, slippage, NSE costs, in/out-of-sample split.
 - Not validated: no backtest; POP/EV are model outputs, not guaranteed or calibrated returns. Option chain needs a live `UPSTOX_ACCESS_TOKEN`.
+- Dashboard login with a password and authenticator app; all API routes need it except `/api/health`. The dashboard and API now share one address, so cross-origin access (CORS) and `/docs` are gone. Security test and fixes: `docs/SECURITY_TEST.md`.

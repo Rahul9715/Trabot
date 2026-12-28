@@ -5,14 +5,14 @@ React dashboard -> FastAPI -> market data / AI research / strategy approval / de
 Upstox integration:
 - OAuth 2.0 login URL and callback exchange
 - Upstox Python SDK MarketDataStreamerV3 for V3 protobuf WebSocket stream
-- Sandbox/live order endpoints documented, but this build does not submit orders
+- Order endpoints: only the stock desk (`backend/app/stocks/live.py`) submits real orders, off by default
 
 AI:
 - OpenAI Responses API
 - User-supplied timestamped market context
 - Explicit instruction to separate facts, assumptions, uncertainty and missing data
 
-Live execution is intentionally gated. Prior to enabling it, broker-specific compliance onboarding and a production-grade order state machine are required.
+Real execution is limited to the stock desk and gated by a server setting, an authenticator code, a daily broker login and the switch in the Stocks tab. See `docs/LIVE_TRADING.md`. The other engines have no real execution.
 
 ## v2.0 audit and safety additions
 

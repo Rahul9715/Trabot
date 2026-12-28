@@ -1,11 +1,11 @@
 import React,{useEffect,useState,useMemo} from 'react';
+import {call} from './api.js';
 import {OptionsTab,Sources} from './Options.jsx';
 import {BacktestTab} from './Backtest.jsx';
 import {StocksTab} from './Stocks.jsx';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
 
-const API='http://127.0.0.1:8000';
 const TABS=[
   {id:'dashboard',label:'Dashboard'},
   {id:'stocks',label:'Stocks'},
@@ -43,9 +43,6 @@ export default function App(){
   const [cfgEdit,setCfgEdit]=useState({});
 
   // Execution mode
-  const [execMode,setExecMode]=useState('PAPER');
-  const [liveModeModal,setLiveModeModal]=useState(false);
-  const [liveConfirm,setLiveConfirm]=useState('');
 
   // Operating mode
   const [operMode,setOperMode]=useState('semi');
@@ -82,10 +79,6 @@ export default function App(){
   const [afType,setAfType]=useState('');
   const [afDate,setAfDate]=useState('');
 
-  async function call(path,method='GET',body){
-    const r=await fetch(API+path,{method,headers:{'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
-    const j=await r.json();if(!r.ok) throw Error(j.detail||'Request failed');return j;
-  }
   async function refresh(){
     try{
       const [s,a,o,m,i,ev,cs,ap]=await Promise.all([
@@ -96,7 +89,6 @@ export default function App(){
       setStatus(s);setAccount(a);setOrders(o);setTicks(m.ticks||{});
       setResearch(i.brief||'');setAudit(ev||[]);setCandidates(cs||[]);
       setAuto(!!s.autonomous_mode);
-      setExecMode(s.execution_mode||'PAPER');
       setOperMode(s.operating_mode==='FULL'?'full':'semi');
       setApproval(ap.active?ap.approval:null);
       setError('');
@@ -201,19 +193,6 @@ export default function App(){
       await refresh();
     }catch(e){setError(e.message)}
   }
-  async function switchToPaper(){
-    try{await call('/api/execution-mode','POST',{mode:'PAPER'});setExecMode('PAPER');setNotice('Switched to paper mode.');await refresh();}
-    catch(e){setError(e.message)}
-  }
-  async function confirmLiveMode(){
-    if(liveConfirm!=='I AGREEE'){setError("Type exactly: I AGREEE (three E's)");return;}
-    try{
-      await call('/api/execution-mode','POST',{mode:'LIVE_SELECTED'});
-      setExecMode('LIVE_SELECTED');setLiveModeModal(false);setLiveConfirm('');
-      setNotice('Live mode selected. Live orders remain HTTP 501 — no real execution.');
-      await refresh();
-    }catch(e){setError(e.message)}
-  }
   async function createApproval(){
     setError('');setNotice('');
     try{
@@ -282,22 +261,6 @@ export default function App(){
   }
 
   return <div className="shell">
-    {liveModeModal&&<div className="modal-overlay">
-      <div className="modal">
-        <div className="modal-header"><AlertTriangle color="#ff828b" size={20}/>
-          <b>Switch to Live / Real money mode?</b>
-          <button className="modal-close secondary" onClick={()=>{setLiveModeModal(false);setLiveConfirm('')}}><X size={16}/></button>
-        </div>
-        <p className="muted">Live order execution remains <b>HTTP 501</b> in this development build. This is a UI preference only.</p>
-        <p className="muted small">Type <b>I AGREEE</b> exactly (three E's) to confirm:</p>
-        <input className="modal-input" value={liveConfirm} onChange={e=>setLiveConfirm(e.target.value)} placeholder="I AGREEE" autoFocus/>
-        <div className="actions modal-actions">
-          <button className="danger" onClick={confirmLiveMode} disabled={liveConfirm!=='I AGREEE'}>Confirm</button>
-          <button className="secondary" onClick={()=>{setLiveModeModal(false);setLiveConfirm('')}}>Cancel</button>
-        </div>
-      </div>
-    </div>}
-
     <header>
       <div>
         <div className="eyebrow">PAPER / LIVE MODE SELECTOR · SOURCE-BACKED RESEARCH · MULTI-STRATEGY ENGINE</div>
@@ -307,12 +270,12 @@ export default function App(){
       <div className="header-right">
         <div className="exec-switch">
           <span className="exec-label">Mode</span>
-          <button className={`exec-btn${execMode==='PAPER'?' active':''}`} onClick={switchToPaper}>Paper money</button>
-          <button className={`exec-btn exec-btn-live${execMode==='LIVE_SELECTED'?' active':''}`} onClick={()=>setLiveModeModal(true)}>Real money</button>
+          <button className={`exec-btn${status.mode&&!status.live_orders_enabled?' active':''}`} title="Change this in the Stocks tab" onClick={()=>setTab('stocks')}>Paper money</button>
+          <button className={`exec-btn exec-btn-live${status?.live_orders_enabled?' active':''}`} title="Change this in the Stocks tab" onClick={()=>setTab('stocks')}>Real money</button>
         </div>
         {status.strategy_enabled&&<span className="pill green" style={{fontSize:10}}>⚡ {status.strategy_name} ACTIVE</span>}
         <button className="secondary" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?'☀ Light':'☾ Dark'}</button>
-        <span className="pill green">LIVE ORDERS DISABLED</span>
+        {status.mode&&<span className={`pill ${status.live_orders_enabled?'red':'green'}`}>{status.live_orders_enabled?'STOCK DESK: REAL MONEY':'PAPER MODE'}</span>}
         <span className={'pill '+(ready?'green':'amber')}>{status.readiness?.status||'CHECKS PENDING'}</span>
       </div>
     </header>
@@ -619,7 +582,7 @@ export default function App(){
     {tab==='suggestions'&&<>
       <section className="panel">
         <div className="panel-title"><BrainCircuit/> Trade candidates ({candidates.length})
-          <button className="secondary" onClick={()=>window.location.assign(`${API}/api/candidates/export`)}>Export CSV</button>
+          <button className="secondary" onClick={()=>window.location.assign('/api/candidates/export')}>Export CSV</button>
         </div>
         <div className="filter-row">
           <Filter size={14} className="filter-icon"/>
@@ -682,7 +645,7 @@ export default function App(){
       </section>
     </>}
 
-    <footer>Trabot v2.1 · Paper mode · 4-strategy engine (ORB/VWAP/RSI/EMA) · Live execution disabled · Not production-cleared.</footer>
+    <footer>Trabot v2.1 · Only the stock desk can place real orders, and only after you switch it to real money · Not production-cleared.</footer>
   </div>
 }
 

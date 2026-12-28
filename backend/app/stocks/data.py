@@ -84,6 +84,7 @@ class UpstoxIndia:
         self.http = _Http(transport)
         self.token = token
         self._keys: dict[str, str] = {}
+        self._ticks: dict[str, float] = {}
         self._keys_at = 0.0
 
     def configured(self) -> str | None:
@@ -96,10 +97,17 @@ class UpstoxIndia:
         if not self._keys or time.monotonic() - self._keys_at > 86400:
             raw = self.http.get(self.INSTRUMENTS).content
             rows = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-            self._keys = {r["trading_symbol"]: r["instrument_key"] for r in rows
-                          if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"}
+            rows = [r for r in rows if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"]
+            self._keys = {r["trading_symbol"]: r["instrument_key"] for r in rows}
+            # The file gives the price step in paise.
+            self._ticks = {r["trading_symbol"]: float(r["tick_size"]) / 100 for r in rows if r.get("tick_size")}
             self._keys_at = time.monotonic()
         return self._keys
+
+    def tick(self, symbol: str) -> float | None:
+        """Smallest price step in rupees, or None if the instrument file doesn't say."""
+        self.keys()
+        return self._ticks.get(symbol)
 
     def daily_bars(self, symbols, start, end):
         keys, out = self.keys(), {}

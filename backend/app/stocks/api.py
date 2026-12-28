@@ -1,16 +1,24 @@
-"""HTTP routes for the stock desk. Paper only: there is no route that reaches a broker's order API."""
+"""HTTP routes for the stock desk.
+
+There are two books, paper and real, each with its own database. Routes work on the book given by
+?book=, or on the one that is switched on. Whatever turns on real money or loosens its limits lives
+under /live and needs a recent authenticator code. Stopping, halting and selling never do.
+"""
 from __future__ import annotations
 
 import json
 import threading
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config
+from .broker import BrokerSession, UpstoxBroker
 from .data import AlpacaUS, FrankfurterFx, UpstoxIndia
 from .engine import Desk, DeskError
+from .live import SCHEMA as LIVE_SCHEMA, LiveDesk
 from .markets import MARKETS, CalendarError
 from .runner import Runner
 from .score import score
@@ -19,11 +27,23 @@ from .strategies import STRATEGIES
 
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
 _desk: Desk | None = None
-_runner: Runner | None = None
-_init = threading.Lock()
+_live: LiveDesk | None = None
+_runners: list[Runner] = []
+_init = threading.RLock()
+Book = Literal["PAPER", "LIVE"]
+
+try:
+    from ..auth import require_recent_mfa
+except ModuleNotFoundError as e:
+    if e.name != "app.auth":
+        raise
+
+    def require_recent_mfa():
+        raise HTTPException(403, "Real money needs the authenticator login, which isn't installed.")
 
 
 def desk() -> Desk:
+    """The paper desk."""
     global _desk
     with _init:
         if _desk is None:
@@ -34,21 +54,63 @@ def desk() -> Desk:
         return _desk
 
 
+def live_desk() -> LiveDesk:
+    global _live
+    with _init:
+        if _live is None:
+            paper = desk()
+            _live = LiveDesk(Store(config.STOCKS_LIVE_DB_PATH, LIVE_SCHEMA), paper.data, paper.fx,
+                             UpstoxBroker(BrokerSession(config.UPSTOX_SESSION_PATH)), config.LIVE_TRADING_ENABLED,
+                             config.LIVE_MAX_ORDER_INR, config.LIVE_MAX_BUYS_PER_DAY)
+        return _live
+
+
+def _book(book: Book | None) -> Desk:
+    live = live_desk()
+    return live if book == "LIVE" or (book is None and live.active) else desk()
+
+
+def live_active() -> bool:
+    return live_desk().active
+
+
+def save_broker_login(token: str) -> None:
+    live_desk().broker.session.save(token)
+
+
 def start() -> None:
-    global _runner
     if config.STOCKS_ENGINE_ENABLED:
-        _runner = Runner(desk())
-        _runner.start()
+        _runners[:] = [Runner(live_desk()), Runner(desk())]
+        for runner in _runners:
+            runner.start()
 
 
 def stop() -> None:
-    if _runner:
-        _runner.stop()
+    for runner in _runners:
+        runner.stop()
+
+
+def heartbeat_ages() -> dict[str, int | None]:
+    """Seconds since each market's engines last ran, for the paper or real engine that is further behind.
+
+    None until one has run; empty if the engine is off.
+    """
+    if not config.STOCKS_ENGINE_ENABLED:
+        return {}
+    ages = {}
+    for code in MARKETS:
+        beats = [(d.clock(), d.store.get(f"heartbeat:{code}")) for d in (desk(), live_desk())]
+        ages[code] = max((int((now - datetime.fromisoformat(b)).total_seconds()) for now, b in beats if b),
+                         default=None)
+    return ages
 
 
 def emergency_halt() -> None:
-    """Called by the dashboard's emergency kill switch."""
-    desk().halt("Emergency kill switch pressed")
+    """Called by the dashboard's emergency kill switch. Halts both books, real money first."""
+    try:
+        live_desk().halt("Emergency kill switch pressed")
+    finally:
+        desk().halt("Emergency kill switch pressed")
 
 
 def _do(action):
@@ -80,11 +142,24 @@ def _market_view(d: Desk, code: str) -> dict:
             "last_scan": {**json.loads(scan["result"]), "day": scan["session_day"]} if scan else None}
 
 
-@router.get("/overview")
-def overview():
-    d = desk()
+def _live_view(d: LiveDesk) -> dict:
     s = d.store
-    return {"mode": "PAPER", "on": d.is_on, "halted": d.halted, "settings": d.settings.model_dump(),
+    return {"active": d.active, "allowed": d.allowed, "blockers": d.blockers(), "halted": d.halted,
+            "login_until": d.broker.session.expires,
+            "positions": s.one("SELECT COUNT(*) n FROM positions")["n"],
+            "max_order_inr": d.max_order_inr, "max_buys_per_day": d.max_buys_per_day,
+            "alerts": s.one("SELECT COUNT(*) n FROM alerts WHERE level='ERROR'")["n"],
+            "broker_orders": s.all(
+                "SELECT id, market, symbol, side, qty, limit_price, status, filled_qty, average_price, message, "
+                "created_at, EXISTS (SELECT 1 FROM alerts a WHERE a.code='stuck:'||broker_orders.id) needs_input "
+                "FROM broker_orders ORDER BY created_at DESC LIMIT 30")}
+
+
+@router.get("/overview")
+def overview(book: Book | None = None):
+    d, live = _book(book), live_desk()
+    s = d.store
+    return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "settings": d.settings.model_dump(),
             "strategies": {k: v.label for k, v in STRATEGIES.items()},
             "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
@@ -112,21 +187,37 @@ class Split(BaseModel):
     ratio: float = Field(gt=0)
 
 
+class Outcome(BaseModel):
+    filled: float = Field(ge=0, allow_inf_nan=False)
+    price: float = Field(default=0, ge=0, allow_inf_nan=False)
+
+
+class Confirm(BaseModel):
+    confirm: str
+
+
 @router.post("/switch")
-def switch(body: Switch):
-    _do(lambda: desk().switch(body.on))
-    return {"on": desk().is_on}
+def switch(body: Switch, book: Book | None = None):
+    d = _book(book)
+    if body.on and d.book == "LIVE":
+        raise HTTPException(403, "Use the real-money switch.")
+    if body.on and live_desk().active:
+        raise HTTPException(409, "Switch back to paper first.")
+    _do(lambda: d.switch(body.on))
+    return {"on": d.is_on}
 
 
 @router.patch("/settings")
 def patch_settings(changes: dict):
+    """Paper limits. Real-money limits are changed under /live/settings."""
     return _do(lambda: desk().update_settings(changes)).model_dump()
 
 
 @router.post("/halt")
-def halt():
-    desk().halt("Halted by you")
-    return {"halted": desk().halted}
+def halt(book: Book | None = None):
+    d = _book(book)
+    d.halt("Halted by you")
+    return {"halted": d.halted}
 
 
 @router.post("/halt/clear")
@@ -136,17 +227,71 @@ def clear_halt():
 
 
 @router.post("/orders/{order_id}/decision")
-def decide(order_id: str, body: Decision):
-    return _do(lambda: desk().decide(order_id, body.approve))
+def decide(order_id: str, body: Decision, book: Book | None = None):
+    return _do(lambda: _book(book).decide(order_id, body.approve))
 
 
 @router.post("/positions/{market}/{symbol}/close")
-def close_position(market: str, symbol: str):
-    _do(lambda: desk().request_close(market, symbol))
+def close_position(market: str, symbol: str, book: Book | None = None):
+    _do(lambda: _book(book).request_close(market, symbol))
     return {"requested": True}
 
 
 @router.post("/positions/{market}/{symbol}/split")
 def resolve_split(market: str, symbol: str, body: Split):
+    """Paper positions only. Real ones are corrected under /live."""
     _do(lambda: desk().resolve_split(market, symbol, body.ratio))
+    return {"resolved": True}
+
+
+# ── real money ──────────────────────────────────────────────────────────────
+
+@router.post("/live/off")
+def live_off():
+    """Back to paper. Stops new real trades; open real positions keep their stops."""
+    live_desk().go_paper()
+    return {"active": False}
+
+
+@router.post("/live/on", dependencies=[Depends(require_recent_mfa)])
+def live_on(body: Confirm):
+    if body.confirm != "REAL MONEY":
+        raise HTTPException(422, "Type REAL MONEY to confirm.")
+    _do(lambda: live_desk().go_live(desk()))
+    return {"active": True}
+
+
+@router.post("/live/switch-on", dependencies=[Depends(require_recent_mfa)])
+def live_switch_on():
+    """Allow new real trades again after they were turned off, without leaving real-money mode."""
+    _do(lambda: live_desk().switch(True))
+    return {"on": True}
+
+
+@router.patch("/live/settings", dependencies=[Depends(require_recent_mfa)])
+def live_settings(changes: dict):
+    return _do(lambda: live_desk().update_settings(changes)).model_dump()
+
+
+@router.post("/live/halt/clear", dependencies=[Depends(require_recent_mfa)])
+def live_clear_halt():
+    _do(live_desk().clear_halt)
+    return {"halted": None}
+
+
+@router.post("/live/orders/{order_id}/outcome", dependencies=[Depends(require_recent_mfa)])
+def live_outcome(order_id: str, body: Outcome):
+    _do(lambda: live_desk().resolve_order(order_id, body.filled, body.price))
+    return {"recorded": True}
+
+
+@router.post("/live/positions/{market}/{symbol}/sold", dependencies=[Depends(require_recent_mfa)])
+def live_sold(market: str, symbol: str, body: Outcome):
+    _do(lambda: live_desk().record_outside_sale(market, symbol, body.filled, body.price))
+    return {"recorded": True}
+
+
+@router.post("/live/positions/{market}/{symbol}/split", dependencies=[Depends(require_recent_mfa)])
+def live_split(market: str, symbol: str, body: Split):
+    _do(lambda: live_desk().resolve_split(market, symbol, body.ratio))
     return {"resolved": True}
