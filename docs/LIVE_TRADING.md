@@ -7,11 +7,11 @@ Real money covers the stock desk only. The intraday and options engines stay on 
 ## Before the first real order
 
 1. **Upstox app:** create an app in Upstox Developer Apps. Set `UPSTOX_CLIENT_ID`, `UPSTOX_CLIENT_SECRET` and `UPSTOX_REDIRECT_URI` on the server. The redirect address must match the app exactly and end in `/api/broker/upstox/callback`.
-2. **Static IP:** register the server's public IP in the app. Upstox [rejects API orders from other addresses](https://upstox.com/developer/api-documentation/announcements/algo-trading-circular), and the IP can change only once a week. Changing it ends the current login.
+2. **Static IP:** register the server's public IP in the app. On the Oracle server, `sudo trabot ip` prints it. Upstox [rejects API orders from other addresses](https://upstox.com/developer/api-documentation/announcements/algo-trading-circular), and the IP can change only once a week. Changing it ends the current login.
 3. **DDPI:** turn it on in your Upstox profile. Without it, selling shares you hold needs a one-time password each time, so [Upstox recommends DDPI for API sales](https://community.upstox.com/t/getting-an-edis-authorization-error-while-calling-the-order-place-api-with-transaction-type-sell/5996). **Without DDPI, a stop can fail to sell.**
 4. **US stocks:** activate them in Upstox and add dollars, or untick the US market in Trabot's limits. Money sent abroad falls under the [Liberalised Remittance Scheme](https://upstox.com/us-stocks/).
 5. **Trabot login:** the authenticator login must be installed. Without it the switch refuses.
-6. **Server setting:** set `LIVE_TRADING_ENABLED=true` and restart.
+6. **Server setting:** on the Oracle server, run `sudo trabot live on`. Anywhere else, set `LIVE_TRADING_ENABLED=true` in `backend/.env` and restart. Turning this setting off also stops the stops on real positions, so close those first.
 7. **Every trading day:** choose **Log in to Upstox** in the Stocks tab. [The login ends at 3:30 AM India time](https://upstox.com/developer/api-documentation/get-token), so one login after that covers the Indian day and the US night.
 
 Then open **Stocks**, choose **Switch to real money** and type REAL MONEY.
