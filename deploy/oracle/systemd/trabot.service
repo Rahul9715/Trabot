@@ -1,0 +1,37 @@
+[Unit]
+Description=Trabot backend (paper trading)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=trabot
+Group=trabot
+WorkingDirectory=/opt/trabot/backend
+EnvironmentFile=/etc/trabot/trabot.env
+EnvironmentFile=/usr/local/lib/trabot/safety.env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# One process only: the engine and dashboard controls keep state in memory.
+# Access logs stay off because the Upstox sign-in code arrives in a URL.
+ExecStart=/opt/trabot/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log --timeout-graceful-shutdown 15
+Restart=always
+RestartSec=5
+TimeoutStopSec=40
+StateDirectory=trabot
+StateDirectoryMode=0750
+UMask=0077
+MemoryMax=1200M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

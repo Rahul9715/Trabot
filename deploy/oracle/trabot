@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Manage Trabot on the server. Run "sudo trabot help".
+set -euo pipefail
+umask 022
+[ "$(id -u)" = 0 ] || exec sudo -- "$0" "$@"
+. /usr/local/lib/trabot/common.sh
+
+usage() {
+  cat <<'H'
+sudo trabot status           Show whether everything is healthy
+sudo trabot logs             Follow the backend log (Ctrl+C to stop)
+sudo trabot token            Paste today's Upstox access token and restart
+sudo trabot set NAME         Change one setting (asks for the value, hides it)
+sudo trabot restart          Restart the backend
+sudo trabot stop | start     Stop or start the backend
+sudo trabot backup           Back up now
+sudo trabot restore FILE     Replace the databases with a backup
+sudo trabot update           Install the latest version; goes back if it fails
+sudo trabot connect          Connect to Tailscale and print the dashboard address
+
+Restarting always leaves the bot stopped with the kill switch on, and clears
+open paper trades held in memory by the older intraday engine.
+H
+}
+
+ask_and_set() {
+  local key="$1" file="$ENV_FILE" value
+  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "Setting names look like NVIDIA_API_KEY."
+  case "$key" in
+    HEALTHCHECK_URL|BACKUP_UPLOAD_URL) file="$OPS_FILE" ;;
+    APP_MODE|LIVE_TRADING_*|AUDIT_DB_PATH|STOCKS_DB_PATH) die "$key is fixed on the server." ;;
+  esac
+  read -rsp "Value for $key (hidden): " value; echo
+  value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+  [ -n "$value" ] || die "Nothing entered; $key was not changed."
+  set_env "$file" "$key" "$value"
+  if [ "$file" = "$ENV_FILE" ]; then restart_app; else echo "Saved. It applies from the next check or backup."; fi
+}
+
+restart_app() {
+  systemctl restart trabot.service
+  wait_healthy || die "Trabot did not come back. Run: sudo trabot logs"
+  echo "Trabot restarted. Start the bot again from the dashboard."
+}
+
+backup() { systemctl start trabot-backup.service || true; journalctl -u trabot-backup -n 4 --no-pager -o cat; }
+
+restore() {
+  local file="${1:-}" tmp
+  [ -f "$file" ] || { ls -1 /var/backups/trabot/*.tar.gz 2>/dev/null; die "Name one of the backup files above."; }
+  tmp=$(mktemp -d)
+  python3 -I - "$file" "$tmp" <<'PY'
+import pathlib, sqlite3, sys, tarfile
+src, out = sys.argv[1:]
+with tarfile.open(src) as tar:
+    names = tar.getnames()
+    if not names or any("/" in n or not n.endswith(".db") for n in names):
+        sys.exit("That is not a Trabot backup.")
+    tar.extractall(out, filter="data")
+for name in names:
+    con = sqlite3.connect(pathlib.Path(out) / name)
+    if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        sys.exit(f"{name} is damaged; nothing was changed.")
+    con.close()
+print("Backup is intact:", ", ".join(names))
+PY
+  read -rp "Replace the current databases with this backup? Type yes: " answer
+  [ "$answer" = yes ] || { rm -rf "$tmp"; die "Nothing was changed."; }
+  systemctl stop trabot.service
+  local old; old="/var/backups/trabot/before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+  install -d -m700 "$old"
+  for db in "$tmp"/*.db; do
+    local name; name=$(basename "$db")
+    for f in "/var/lib/trabot/$name"{,-wal,-shm}; do [ ! -f "$f" ] || mv "$f" "$old/"; done
+    install -o trabot -g trabot -m600 "$db" "/var/lib/trabot/$name"
+  done
+  rm -rf "$tmp"
+  systemctl start trabot.service
+  wait_healthy || die "Trabot did not start. The replaced files are in $old"
+  echo "Restored. The replaced files are kept in $old"
+}
+
+update() {
+  local branch before after
+  branch=$(cat /etc/trabot/branch)
+  before=$(as_build git -C "$APP" rev-parse HEAD)
+  as_build git -C "$APP" fetch -q origin "$branch"
+  after=$(as_build git -C "$APP" rev-parse FETCH_HEAD)
+  if [ "$before" = "$after" ]; then echo "Already up to date."; return; fi
+  systemctl start trabot-backup.service || die "The backup before updating failed, so nothing was changed."
+  if "$0" _apply "$branch" "$after"; then echo "Updated. Start the bot again from the dashboard."; return; fi
+  say "The new version failed, so going back to the previous one"
+  "$0" _apply "$branch" "$before" || die "Going back also failed. Run: sudo trabot logs"
+  die "Still on the previous version."
+}
+
+# Runs as its own process ("trabot _apply"), so that any failing step stops it.
+apply_version() {
+  as_build git -C "$APP" checkout -q -f -B "$1" "$2"
+  build_app
+  install_system_files
+  systemctl restart trabot.service caddy.service
+  wait_healthy
+}
+
+connect() {
+  command -v tailscale >/dev/null || die "Tailscale is not installed."
+  if ! tailscale status >/dev/null 2>&1; then
+    say "Open the link below in your browser to add this server to your private network"
+    tailscale up --ssh --hostname=trabot
+  fi
+  say "Publishing the dashboard to your own devices only"
+  echo "If a link to enable HTTPS appears, open it and approve."
+  tailscale serve --bg 8088
+  local name
+  name=$(tailscale status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+  if ! grep -qx "UPSTOX_REDIRECT_URI=https://$name/api/broker/upstox/callback" "$ENV_FILE"; then
+    set_env "$ENV_FILE" UPSTOX_REDIRECT_URI "https://$name/api/broker/upstox/callback"
+    restart_app
+  fi
+  printf '\nDashboard:           https://%s\nUpstox redirect URL: https://%s/api/broker/upstox/callback\n' "$name" "$name"
+}
+
+status() {
+  for unit in trabot caddy trabot-searxng trabot-health.timer trabot-backup.timer; do
+    printf '%-22s %s\n' "$unit" "$(systemctl is-active "$unit" || true)"
+  done
+  systemctl start trabot-health.service || true
+  journalctl -u trabot-health -t python3 -n 1 --no-pager -o cat
+}
+
+case "${1:-help}" in
+  status) status ;;
+  logs) exec journalctl -u trabot -n 100 -f ;;
+  token) ask_and_set UPSTOX_ACCESS_TOKEN ;;
+  set) ask_and_set "${2:-}" ;;
+  restart) restart_app ;;
+  start|stop) systemctl "$1" trabot.service ;;
+  backup) backup ;;
+  restore) restore "${2:-}" ;;
+  update) update ;;
+  connect) connect ;;
+  _apply) apply_version "$2" "$3" ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac

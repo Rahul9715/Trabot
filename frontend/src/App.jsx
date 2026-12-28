@@ -4,7 +4,7 @@ import {BacktestTab} from './Backtest.jsx';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
 
-const API='http://127.0.0.1:8000';
+const API=import.meta.env.VITE_API_BASE??'http://127.0.0.1:8000';
 const TABS=[
   {id:'dashboard',label:'Dashboard'},
   {id:'trades',label:'Trades'},

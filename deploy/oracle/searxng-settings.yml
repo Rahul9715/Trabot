@@ -1,0 +1,10 @@
+use_default_settings: true
+general:
+  instance_name: trabot-research
+search:
+  safe_search: 0
+  formats: [html, json]
+server:
+  limiter: false
+  image_proxy: false
+  secret_key: "@SECRET@"

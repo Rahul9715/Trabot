@@ -1,0 +1,42 @@
+# Serves the dashboard and API on one private address.
+# Listens on this machine only. Tailscale adds HTTPS and limits who can reach it.
+{
+	admin off
+	auto_https off
+}
+
+http://:8088 {
+	bind 127.0.0.1
+
+	# Trabot's API has no login of its own, so refuse requests that another
+	# website tries to send through the browser. The one exception is the page
+	# Upstox returns to after sign-in.
+	@crosssite {
+		header Sec-Fetch-Site cross-site
+		path /api/* /ws/*
+		not path /api/broker/upstox/callback
+	}
+	# Must be a handle block: Caddy runs those before a bare respond.
+	handle @crosssite {
+		respond "Cross-site request refused" 403
+	}
+
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	@backend path /api/* /ws/*
+	handle @backend {
+		header Cache-Control no-store
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle {
+		root * /opt/trabot/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

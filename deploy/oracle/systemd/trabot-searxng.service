@@ -1,0 +1,22 @@
+[Unit]
+Description=SearXNG search for Trabot research (this machine only)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f trabot-searxng
+ExecStart=/usr/bin/docker run --rm --name trabot-searxng --memory 512m \
+  --cap-drop ALL --cap-add CHOWN --cap-add SETGID --cap-add SETUID --cap-add DAC_OVERRIDE \
+  -e GRANIAN_HOST=0.0.0.0 \
+  -p 127.0.0.1:8080:8080 \
+  -v /etc/trabot/searxng:/etc/searxng \
+  docker.io/searxng/searxng:latest
+ExecStop=/usr/bin/docker stop trabot-searxng
+Restart=always
+RestartSec=20
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
