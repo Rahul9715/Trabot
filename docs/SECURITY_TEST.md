@@ -31,10 +31,10 @@ Forged cookies, path tricks (`//api/status`, encoded characters, trailing slashe
 
 ## Real-money code (pull request 8), tested together with this login
 
-All six routes that turn on real money, loosen its limits or correct its records refuse an old code. Halting, returning to paper and selling do not ask for one. Two problems were found:
+All seven routes that turn on real money, loosen its limits or correct its records refuse an old code. Halting, returning to paper and selling do not ask for one. Two problems were found:
 
 - With a broken audit ledger, this login's rules blocked selling a real position and returning to paper. Fixed here.
-- Correcting a suspected share split on a real position moves its stop price but needs only the normal login. To be fixed in pull request 8.
+- Correcting a suspected share split on a real position moves its stop price but needed only the normal login. Fixed in pull request 8 and tested again.
 
 No order was sent to Upstox. The broker was a pretend one.
 
