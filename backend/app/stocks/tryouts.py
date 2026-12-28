@@ -9,11 +9,11 @@ scripts/selector_backtest.py runs this same class on past prices.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable, Mapping, Sequence
 
 from .costs import order_charges
-from .markets import MARKETS
+from .markets import MARKETS, Market
 from .sizing import size_position
 from .strategies import STRATEGIES, Bar, Entry, should_exit, trailing_stop
 
@@ -22,6 +22,7 @@ SIZE = {"IN": (12_500.0, 500.0), "US": (263.0, 10.5)}  # largest position and pl
 SLIPPAGE_BPS = 5.0
 MAX_COST_TO_RISK = 0.25
 GONE_DAYS = 20      # calendar days without a price before a stock counts as delisted
+MISSED_DAYS = 4     # a month with more unfollowed sessions than this is left out of the record
 ADJUSTED = 0.02     # yesterday's close changed by this much in the data: a split or bonus
 
 
@@ -44,10 +45,13 @@ class Tryout:
         self._month(month)["trades"] += 1
 
     def _month(self, month: str) -> dict:
-        return self.s["months"].setdefault(month, {"return": 0.0, "trades": 0})
+        return self.s["months"].setdefault(month, {"return": 0.0, "trades": 0, "days": 0})
 
-    def step(self, day: date, bars: Callable[[str], Sequence[Bar] | None], signals: Sequence[tuple[str, Entry]]) -> None:
-        """Move on by one session. bars(symbol) ends on that day, or is None when there is no price."""
+    def step(self, day: date, bars: Callable[[str], Sequence[Bar] | None], signals: Sequence[tuple[str, Entry]] | None) -> None:
+        """Move on by one session. bars(symbol) ends on that day, or is None when there is no price.
+
+        signals is None when the day's signals are unknown. Exits still run, but the day doesn't count as followed.
+        """
         if self.s["day"] and day.isoformat() <= self.s["day"]:
             return
         size, risk = SIZE[self.market]
@@ -89,16 +93,34 @@ class Tryout:
             p["stop"], p["high"] = trailing_stop(today[s], self.strategy, p["stop"], p["high"])
             p["leave"] = bool(should_exit(today[s], self.strategy))
         self.s["pending"] = [{"symbol": s, "limit": e.limit, "stop_distance": e.stop_distance}
-                             for s, e in [x for x in signals if x[0] not in held][:2 * SLOTS]]
+                             for s, e in [x for x in signals or [] if x[0] not in held][:2 * SLOTS]]
         value = self.s["realised"] + sum((p["mark"] - p["entry"]) * p["qty"] - p["fee"] for p in held.values())
         self._month(month)["return"] += (value - self.s["value"]) / (SLOTS * size)
+        self._month(month)["days"] += signals is not None
         self.s["value"], self.s["day"] = value, day.isoformat()
 
 
-def record(past: Mapping[str, Sequence[float]], state: dict | None) -> dict[str, tuple[float, int]]:
-    """{month: (return, trades closed)}: the shipped record from past prices, then this server's own months."""
-    out = {m: (r, int(n)) for m, (r, n) in past.items()}
-    for m, x in ((state or {}).get("months") or {}).items():
-        r, n = out.get(m, (0.0, 0))  # the month in which the shipped record ends is in both
-        out[m] = (r + x["return"], n + x["trades"])
+def record(market: str, shipped: Mapping, strategy: str, state: dict | None) -> dict[str, tuple[float, int]]:
+    """{month: (return, trades closed)}: the shipped record from past prices, then this server's own months.
+
+    A month that wasn't followed almost every day is left out. Its result would be missing trades.
+    """
+    through = shipped.get("through", "")
+    out = {m: (r, int(n)) for m, (r, n) in shipped.get("strategies", {}).get(strategy, {}).items()}
+    own = (state or {}).get("months") or {}
+    for month in sorted({*own, through[:7]} - {""}):
+        x = own.get(month, {"return": 0.0, "trades": 0, "days": 0})
+        r, n = out.get(month, (0.0, 0))  # the month in which the shipped record ends is in both
+        out[month] = (r + x["return"], n + x["trades"])
+        if sessions_after(MARKETS[market], month, through) - x["days"] > MISSED_DAYS:
+            del out[month]
     return out
+
+
+def sessions_after(market: Market, month: str, through: str) -> int:
+    """How many sessions of a month come after a date."""
+    day, n = max(date.fromisoformat(month + "-01"), market.covered_from), 0
+    while day.isoformat()[:7] == month and day <= market.covered_to:
+        n += day.isoformat() > through and market.is_session(day)
+        day += timedelta(days=1)
+    return n

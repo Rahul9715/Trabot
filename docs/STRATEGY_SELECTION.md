@@ -12,9 +12,10 @@ strategies that haven't earned a place. Going by the record up to December 2026,
    or not it is chosen. It holds up to 10 positions of a fixed size, so one lucky trade doesn't decide the result.
    Charges and slippage are included. Try-outs never place orders, on paper or for real.
 2. **Record.** Trabot ships with five years of monthly try-out results from past prices (`tryout_record.json`). The
-   server adds its own results to it from the first evening on.
+   server adds its own results to it. After missed evenings it replays them with the prices of the time, up to about
+   six weeks back. A month with more than 4 sessions it couldn't follow is left out.
 3. **Choice.** On the last evening of a month, a strategy qualifies for the next month if, over the 36 months before:
-   - all 36 months are on record, with at least 20 closed trades, and
+   - at least 33 of those months are on record, with at least 20 closed trades, and
    - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least one standard error.
 
    The strongest one that qualifies is used all month. If none does, the desk stays in cash.
@@ -24,7 +25,8 @@ The choice and its reasons are written to the audit ledger and shown on the Stoc
 ### What it can't do
 - It can't switch a market between paper and real money, change a limit, or place an order.
 - It doesn't close positions. A position keeps the exit rules of the strategy that opened it.
-- Real money uses the same choice only if you set its strategy to Automatic. Changing that needs an authenticator code.
+- Real money has its own strategy setting. The first time you switch a market to real money, it copies the paper
+  setting, so it starts on Automatic if paper is on Automatic. Changing it later needs an authenticator code.
 - It doesn't cover the Scanner, where every style already runs side by side in its own paper account.
 - The try-outs need "All liquid stocks" and the Scanner. With your own list they pause, the record goes out of date,
   and the choice becomes cash.
@@ -64,6 +66,11 @@ Six other settings were tried, to see how much the result depends on them. The r
 
 In the Scanner's monthly momentum, months that followed a qualifying record returned 0.9% on average, against 1.7%
 for all months. A good recent record did not predict a good next month.
+
+### How strict the rule is
+Not very. In a simulation of two strategies that only ever match cash, one of them qualified by luck in about 30% of
+months, and at least once in three years about 76% of the time. A chosen strategy is worth trying on paper. It is not
+proof that it works. A stricter rule would almost never choose anything with only 36 months to go by.
 
 ### Limits of this test
 - An earlier draft used one small account as the record. It was replaced because the account shrank until costs

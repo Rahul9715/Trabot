@@ -193,7 +193,7 @@ def main() -> None:
     a = ap.parse_args()
     past = Past(a.market, a.folder)
     states = {name: past.tryout(name) for name in STRATEGIES}
-    records = {name: tryouts.record({}, s) for name, s in states.items()}
+    records = {name: {m: (x["return"], x["trades"]) for m, x in s["months"].items()} for name, s in states.items()}
     months = sorted({d.isoformat()[:7] for d in past.days})
     first = date(past.days[0].year + MONTHS // 12 + 1, 1, 1)  # once a full record exists
     spans = [(first, STARTS[a.market]), (STARTS[a.market], date.max)]

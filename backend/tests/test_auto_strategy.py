@@ -30,11 +30,11 @@ def test_cash_unless_a_strategy_clearly_beats_it():
     assert pick(MOMENTUM=rec(0.004), BREAKOUT=rec(-0.02)) is None            # made money, but less than cash
     assert pick(MOMENTUM=rec(0.006, wobble=0.05)) is None                    # ahead of cash, but too bumpy to trust
     assert pick(MOMENTUM=rec(0.02, trades=0)) is None                        # too few trades
-    assert pick(MOMENTUM=rec(0.02, n=35)) is None and pick() is None         # record too short, or none at all
+    assert pick(MOMENTUM=rec(0.02, n=33)) == "MOMENTUM" and pick(MOMENTUM=rec(0.02, n=32)) is None and pick() is None         # record too short, or none at all
 
 
 def test_a_record_that_stopped_growing_expires():
-    assert selector.choose("IN", {"MOMENTUM": rec(0.02, before="2026-12")}, MONTH)["strategy"] is None
+    assert selector.choose("IN", {"MOMENTUM": rec(0.02, before="2026-10")}, MONTH)["strategy"] is None
 
 
 def test_the_choice_never_reads_the_month_it_is_for():
@@ -78,7 +78,7 @@ def test_a_tryout_buys_at_the_next_open_and_books_the_stop_after_costs():
     out = p["stop"] * 0.9995
     net = (out - entry) * 50 - order_charges("IN", "BUY", entry, 50) - order_charges("IN", "SELL", out, 50)
     assert not t.s["held"] and t.s["realised"] == pytest.approx(net)
-    assert t.s["months"]["2027-01"] == {"return": pytest.approx(net / 125_000), "trades": 1}
+    assert t.s["months"]["2027-01"] == {"return": pytest.approx(net / 125_000), "trades": 1, "days": 3}
     assert json.loads(json.dumps(t.s)) == t.s
 
 
@@ -168,12 +168,68 @@ def test_tryouts_follow_every_liquid_stock_even_when_the_desk_is_off(world):  # 
     world.desk.update_settings({"IN": {"strategy": "AUTO", "universe": "ALL"}})
     world.desk.cycle("IN")
     t = world.desk.store.get("tryout:IN:MOMENTUM")
-    assert t["day"] == "2027-01-04" and {e["symbol"] for e in t["pending"]} == {"AAA", "BBB"}
+    assert t["day"] == "2027-01-04" and {*t["held"], *(e["symbol"] for e in t["pending"])} == {"AAA", "BBB"}
     world.data["IN"].bars = {"AAA": trend(date(2027, 1, 7)), "BBB": trend(date(2027, 1, 7), step=0.2)}
     world.go("2027-01-07T17:00:00+05:30")  # two evenings were missed
     t = world.desk.store.get("tryout:IN:MOMENTUM")
-    assert t["day"] == "2027-01-07" and t["held"] and all(p["opened"] == "2027-01-05" for p in t["held"].values())
+    assert t["day"] == "2027-01-07" and set(t["held"]) == {"AAA", "BBB"} and t["months"]["2027-01"]["days"] == 5
     assert not world.orders()
+
+
+def everything(world, last):  # noqa: F811
+    world.desk.liquid = lambda code, day: ["AAA", "BBB"]
+    world.desk.update_settings({"IN": {"strategy": "AUTO", "universe": "ALL"}})
+    world.data["IN"].bars = {s: [b for b in trend(date(2027, 12, 31), n=700, step=0.1 * i, start=100) if b.day <= last]
+                             for i, s in enumerate(("AAA", "BBB"), 1)}
+
+
+def test_a_late_first_evening_fills_in_the_months_before_it(world):  # noqa: F811
+    everything(world, date(2027, 2, 2))
+    world.go("2027-02-02T17:00:00+05:30")
+    months = world.desk.store.get("tryout:IN:MOMENTUM")["months"]
+    assert months["2026-12"]["days"] == 4 and months["2027-01"]["days"] == 20
+    kept = tryouts.record("IN", selector.shipped()["IN"], "MOMENTUM", {"months": months})
+    assert set(selector.months_before("2027-02", 36)) <= set(kept) and "2027-02" not in kept
+
+
+def test_missed_evenings_give_the_same_record_as_never_missing_one(tmp_path, monkeypatch):
+    from tests.test_stocks_desk import World
+    monkeypatch.setattr(audit, "DB_PATH", tmp_path / "audit.db")
+    states = []
+    for name, days in (("daily", (4, 5, 6, 7, 8, 11, 12)), ("gaps", (4, 7, 12))):
+        world = World(tmp_path / f"{name}.db")
+        for d in days:
+            everything(world, date(2027, 1, d))
+            world.go(f"2027-01-{d:02d}T17:00:00+05:30")
+        states.append([world.desk.store.get(f"tryout:IN:{s}") for s in STRATEGIES])
+    assert states[0] == states[1] and states[0][1]["months"]["2027-01"]["days"] == 8
+
+
+def test_a_long_pause_leaves_the_missed_months_out(world):  # noqa: F811
+    everything(world, date(2027, 1, 4))
+    world.go("2027-01-04T17:00:00+05:30")
+    everything(world, date(2027, 6, 30))
+    data = world.data["IN"]
+    data.bars = {s: [b for b in x if b.day >= date(2026, 7, 14)] for s, x in data.bars.items()}  # what the desk asks for
+    world.go("2027-06-30T17:00:00+05:30")
+    kept = tryouts.record("IN", selector.shipped()["IN"], "MOMENTUM", world.desk.store.get("tryout:IN:MOMENTUM"))
+    assert not {"2027-01", "2027-02", "2027-03", "2027-04"} & set(kept) and "2027-06" in kept
+    assert selector.judge("IN", "MOMENTUM", kept, "2027-07").months < 33
+
+
+def test_long_catch_ups_are_spread_over_cycles_and_a_failure_doesnt_stop_the_scan(world, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.stocks.engine.CATCH_UP_SECONDS", 0)
+    everything(world, date(2027, 1, 5))
+    count = lambda: world.desk.store.one("SELECT COUNT(*) n FROM scans WHERE market='IN'")["n"]  # noqa: E731
+    world.go("2027-01-05T17:00:00+05:30")
+    assert world.desk.store.get("tryout:IN:MOMENTUM")["day"] == "2026-12-28" and count() == 0
+    for _ in range(12):
+        world.desk.cycle("IN")
+    assert world.desk.store.get("tryout:IN:MOMENTUM")["day"] == "2027-01-05" and count() == 1
+    everything(world, date(2027, 1, 7))
+    monkeypatch.setattr(world.desk, "_catch_up", lambda *a: 1 / 0)
+    world.go("2027-01-07T17:00:00+05:30")
+    assert count() == 2 and world.desk.store.get("tryout:IN:MOMENTUM")["months"]["2027-01"]["days"] == 4
 
 
 def test_paper_moves_to_automatic_once_and_real_money_keeps_its_strategy(world, w):  # noqa: F811

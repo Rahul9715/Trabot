@@ -19,8 +19,10 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from bisect import bisect_right
+from datetime import date, datetime, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
@@ -46,6 +48,8 @@ ADJUSTED = 0.08                         # the previous close changed by this muc
 ADJUSTED_RETRY = timedelta(minutes=5)   # after a failed look at one stock's own bars
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
+CATCH_UP_SECONDS = 10                   # work on missed evenings in one cycle
+WARMUP = max(s.warmup for s in STRATEGIES.values())
 LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
 
 
@@ -348,6 +352,13 @@ class Desk:
         if symbols is None:
             self._next_scan.pop(market.code)
             return False
+        if self.runs_tryouts and self.settings.market(market.code).universe == "ALL":
+            try:
+                if self._catch_up(market, done, symbols):
+                    self._next_scan.pop(market.code)
+                    return False
+            except Exception:  # the record can wait; stops and exits can't
+                log.exception("Catching up the try-outs failed for %s", market.code)
         self._scan(market, done, symbols)
         self._next_scan.pop(market.code, None)
         return None
@@ -387,20 +398,60 @@ class Desk:
         """Move each try-out on to this session. They use every liquid stock, so they pause while you use your own list."""
         for name in STRATEGIES:
             t = self._tryout(market.code, name)
-            day = market.next_session(datetime.fromisoformat(t.s["day"]).date()).day if t.s["day"] else done.day
-            while day < done.day:  # evenings the server missed: exits are caught up, but entries are not made in hindsight
-                t.step(day, lambda s: [b for b in bars.get(s) or [] if b.day <= day], [])
-                day = market.next_session(day).day
+            for day in self._missed(market, done, t):  # only after a long gap, or if catching up failed
+                t.step(day, lambda s: [b for b in bars.get(s) or [] if b.day <= day], None)
             t.step(done.day, bars.get, signals[name])
             self.store.put(f"tryout:{market.code}:{name}", t.s)
+
+    def _missed(self, market: Market, done: Session, t: tryouts.Tryout) -> list:
+        """Sessions before this one that a try-out hasn't followed. A new one starts where the shipped record ends."""
+        since = t.s["day"] or selector.shipped().get(market.code, {}).get("through")
+        if not since:
+            return []
+        out, day = [], market.next_session(date.fromisoformat(since)).day
+        while day < done.day:
+            out.append(day)
+            day = market.next_session(day).day
+        return out
+
+    def _catch_up(self, market: Market, done: Session, symbols: list[str]) -> bool:
+        """Replay evenings the server missed, a few on each cycle so stops aren't kept waiting. True while there are more.
+
+        The signals are the ones the prices gave at the time. Only the list of liquid stocks is today's.
+        """
+        code, tries = market.code, {n: self._tryout(market.code, n) for n in STRATEGIES}
+        days = sorted({d for t in tries.values() for d in self._missed(market, done, t)})
+        if not days:
+            return False
+        bars = self.data[code].daily_bars(list(dict.fromkeys([*self._tried(code), *symbols])), self._first_bar(done), done.day)
+        days_of = {s: [b.day for b in x] for s, x in bars.items()}
+        started = time.monotonic()
+        for i, day in enumerate(days):
+            if i and time.monotonic() - started > CATCH_UP_SECONDS:
+                return True
+            then = {s: x[:n] for s, x in bars.items() if (n := bisect_right(days_of[s], day))}
+            ready = [(s, then[s]) for s in symbols if s in then and then[s][-1].day == day]
+            # Too far back, there aren't enough earlier bars left to work out the signals.
+            known = sum(len(x) >= WARMUP for _, x in ready) >= MIN_COVERAGE * max(1, len(symbols))
+            healthy = known and market_healthy([x for _, x in ready])[0]
+            with self.store.tx():
+                for n, t in tries.items():
+                    t.step(day, then.get, self._signals(ready, n) if healthy else [] if known else None)
+                    self.store.put(f"tryout:{code}:{n}", t.s)
+        return False
+
+    @staticmethod
+    def _signals(ready: list, name: str) -> list:
+        found = [(s, e) for s, x in ready if (e := find_entry(x[-WARMUP:], STRATEGIES[name]))]
+        return sorted(found, key=lambda x: -x[1].score)
 
     def choice(self, code: str, month: str) -> dict:
         """The strategy for new trades in a month. Decided once, from the months before it, and then kept."""
         saved = self.store.get(f"choice:{code}")
         if saved and saved["month"] == month:
             return saved
-        past = selector.shipped().get(code, {}).get("strategies", {})
-        return selector.choose(code, {name: tryouts.record(past.get(name, {}), self.store.get(f"tryout:{code}:{name}"))
+        past = selector.shipped().get(code, {})
+        return selector.choose(code, {name: tryouts.record(code, past, name, self.store.get(f"tryout:{code}:{name}"))
                                       for name in STRATEGIES}, month)
 
     def choice_view(self, code: str) -> dict:
@@ -457,8 +508,7 @@ class Desk:
         # Worked out before the transaction, which would keep the halt button waiting.
         signals: dict[str, list] = {n: [] for n in STRATEGIES}
         for n in STRATEGIES if healthy and (trying or cfg.strategy == "AUTO") else [cfg.strategy] if healthy else []:
-            signals[n] = sorted(((s, e) for s in symbols if s in ready and (e := find_entry(ready[s], STRATEGIES[n]))),
-                                key=lambda x: -x[1].score)
+            signals[n] = self._signals([(s, ready[s]) for s in symbols if s in ready], n)
         with self.store.tx() as c:
             for sym, p in held.items():
                 if sym in ready:

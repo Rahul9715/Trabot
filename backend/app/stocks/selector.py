@@ -18,6 +18,7 @@ from typing import Mapping
 from .strategies import STRATEGIES
 
 MONTHS = 36                             # length of the record that counts
+MAX_MISSING = 3                         # months the server may have missed
 MIN_TRADES = 20
 MIN_T = 1.0                             # average lead over cash, in standard errors
 CASH = {"IN": 0.06, "US": 0.03}         # what safe deposits pay a year, roughly
@@ -53,13 +54,13 @@ def judge(market: str, strategy: str, record: Mapping[str, tuple[float, int]], m
     label, cash = STRATEGIES[strategy].label, CASH[market] / 12
     rows = [record[m] for m in months_before(month, MONTHS) if m in record]
     total, trades = sum(r for r, _ in rows), sum(n for _, n in rows)
-    known = dict(strategy=strategy, months=len(rows), trades=trades, total=total if rows else None, cash=cash * MONTHS)
-    if len(rows) < MONTHS:
+    known = dict(strategy=strategy, months=len(rows), trades=trades, total=total if rows else None, cash=cash * len(rows))
+    if len(rows) < MONTHS - MAX_MISSING:
         return Verdict(**known, good=False, t=None, why=f"{label}: only {len(rows)} of the last {MONTHS} months are on record")
     lead = [r - cash for r, _ in rows]
     spread = statistics.stdev(lead)
-    t = statistics.mean(lead) / spread * math.sqrt(MONTHS) if spread else 0.0
-    result = f"{label}: {total:+.0%} after costs over {MONTHS} months, against {cash * MONTHS:+.0%} for cash"
+    t = statistics.mean(lead) / spread * math.sqrt(len(rows)) if spread else 0.0
+    result = f"{label}: {total:+.0%} after costs over {len(rows)} months, against {cash * len(rows):+.0%} for cash"
     if trades < MIN_TRADES:
         return Verdict(**known, good=False, t=t, why=f"{result}, but from only {trades} trades")
     if t >= MIN_T:
