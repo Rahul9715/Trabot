@@ -89,7 +89,7 @@ export function StocksTab({call}){
         <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
         <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}</td>
         <td className={tone(pnl)}>{signed(pnl,c)}</td>
-        <td>{p.frozen?<SplitForm p={p} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
+        <td>{p.frozen?<SplitForm p={p} real={real} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
           :<button className="secondary" disabled={busy} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/close`,{},`${p.symbol} will be sold at the next live price.`)}>Sell</button>}</td>
       </tr>})}</tbody></table></div>}
     </section>
@@ -123,11 +123,11 @@ function MarketCard({m,fx}){
   </section>;
 }
 
-function SplitForm({p,act,busy}){
+function SplitForm({p,real,act,busy}){
   const [ratio,setRatio]=useState('');
   return <div className="split-form"><p className="small red">{p.frozen}</p>
     <label className="small">New shares for each old share (1 = no split) <input type="number" min="0.01" step="any" value={ratio} onChange={e=>setRatio(e.target.value)}/></label>
-    <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/split`,{ratio:Number(ratio)},`${p.symbol} is active again.`)}>Confirm</button></div>;
+    <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`${real?'/live':''}/positions/${p.market}/${encodeURIComponent(p.symbol)}/split`,{ratio:Number(ratio)},`${p.symbol} is active again.`)}>Confirm</button></div>;
 }
 
 function LivePanel({d,act,busy,call,setErr,setView}){

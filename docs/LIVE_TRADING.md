@@ -40,7 +40,7 @@ Paper and real trades have separate databases, so a paper position can never cau
 | A bug asks for too much | Server ceilings of ₹30,000 per buy and 5 buys in 24 hours, which the dashboard can't change |
 | You sold shares yourself | Share counts are compared with Upstox before each order. If Upstox holds fewer, nothing is sent, the desk halts and you can record the sale |
 | Order rolls into the next day | Nothing is sent in the last two minutes of a session |
-| Someone reaches the dashboard | Turning on real money, changing its limits and clearing its halt need a fresh authenticator code. Stopping never does |
+| Someone reaches the dashboard | Turning on real money, changing its limits, clearing its halt and correcting its records need a fresh authenticator code. Stopping never does |
 | Broker token leaks | It is stored in a file only the server user can read, is left out of the databases and backups, and is never returned by a route |
 
 ## Limits to know about

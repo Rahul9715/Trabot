@@ -532,7 +532,8 @@ def test_india_order_book_may_be_a_bare_list(tmp_path):
 # ── API ─────────────────────────────────────────────────────────────────────
 
 GUARDED = [("post", "/live/on"), ("post", "/live/switch-on"), ("patch", "/live/settings"),
-           ("post", "/live/halt/clear"), ("post", "/live/orders/x/outcome"), ("post", "/live/positions/IN/AAA/sold")]
+           ("post", "/live/halt/clear"), ("post", "/live/orders/x/outcome"), ("post", "/live/positions/IN/AAA/sold"),
+           ("post", "/live/positions/IN/AAA/split")]
 
 
 @pytest.fixture
@@ -554,6 +555,16 @@ def test_real_money_routes_need_the_authenticator(web, w):
     live = {(next(iter(r.methods)).lower(), r.path) for r in api.router.routes if "/live/" in r.path}
     assert len(live) == len(GUARDED) + 1
     assert web.post("/api/stocks/live/off").status_code == 200
+
+
+def test_the_paper_split_route_cannot_change_a_real_position(web, w):
+    p = w.held()
+    w.live.store.run("UPDATE positions SET frozen='test'")
+    assert web.post("/api/stocks/positions/IN/AAA/split?book=LIVE", json={"ratio": 50}).status_code == 409
+    assert w.position()["qty"] == p["qty"] and w.position()["stop"] == p["stop"]
+    web.app.dependency_overrides[api.require_recent_mfa] = lambda: None
+    assert web.post("/api/stocks/live/positions/IN/AAA/split", json={"ratio": 2}).status_code == 200
+    assert w.position()["qty"] == 2 * p["qty"]
 
 
 def test_switching_through_the_api(web, w):

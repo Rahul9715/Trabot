@@ -217,8 +217,9 @@ def close_position(market: str, symbol: str, book: Book | None = None):
 
 
 @router.post("/positions/{market}/{symbol}/split")
-def resolve_split(market: str, symbol: str, body: Split, book: Book | None = None):
-    _do(lambda: _book(book).resolve_split(market, symbol, body.ratio))
+def resolve_split(market: str, symbol: str, body: Split):
+    """Paper positions only. Real ones are corrected under /live."""
+    _do(lambda: desk().resolve_split(market, symbol, body.ratio))
     return {"resolved": True}
 
 
@@ -267,3 +268,9 @@ def live_outcome(order_id: str, body: Outcome):
 def live_sold(market: str, symbol: str, body: Outcome):
     _do(lambda: live_desk().record_outside_sale(market, symbol, body.filled, body.price))
     return {"recorded": True}
+
+
+@router.post("/live/positions/{market}/{symbol}/split", dependencies=[Depends(require_recent_mfa)])
+def live_split(market: str, symbol: str, body: Split):
+    _do(lambda: live_desk().resolve_split(market, symbol, body.ratio))
+    return {"resolved": True}
