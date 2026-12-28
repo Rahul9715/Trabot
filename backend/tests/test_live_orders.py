@@ -1,4 +1,4 @@
-"""Real-money desk, against a pretend Upstox. Nothing here can reach a real broker (see conftest.py)."""
+"""Real-money desk, against a pretend Upstox. Nothing here can reach a real broker (see backend/conftest.py)."""
 import json
 import stat
 from datetime import timedelta
@@ -596,3 +596,23 @@ def test_upstox_login_saves_the_token_without_showing_it(web, w, monkeypatch):
 def test_the_old_live_route_still_places_nothing():
     signal = {"signal_id": "s", "symbol": "INFY"}
     assert TestClient(main.app).post("/api/orders/live?ack=x", json=signal).status_code in (403, 422, 501)
+
+
+def test_parallel_cycles_and_approvals_send_one_order(w):
+    from concurrent.futures import ThreadPoolExecutor
+    w.live.go_live(w.paper)
+    w.go("2027-01-04T17:00:00+05:30")
+    w.data["IN"].prices = {s: w.data["IN"].bars[s][-1].close for s in ("AAA", "BBB")}
+    w.now = at("2027-01-05T09:21:00+05:30")
+    w.relogin()
+
+    def approve_and_run(order_id):
+        try:
+            w.live.decide(order_id, True)
+        except DeskError:
+            pass  # already approved by another thread
+        w.live.cycle("IN")
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(approve_and_run, [o["id"] for o in w.orders()] * 4))
+    assert len(w.upstox.sent) == 1  # the limit is one position
+    assert len(w.live.store.all("SELECT * FROM positions")) <= 1
