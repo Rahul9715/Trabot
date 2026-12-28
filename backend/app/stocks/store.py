@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS trades (
 CREATE TABLE IF NOT EXISTS equity (
   market TEXT NOT NULL, session_day TEXT NOT NULL, equity REAL NOT NULL, pnl REAL NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (market, session_day));
+CREATE TABLE IF NOT EXISTS benchmark (
+  market TEXT NOT NULL, session_day TEXT NOT NULL, ret REAL NOT NULL, PRIMARY KEY (market, session_day));
 CREATE TABLE IF NOT EXISTS scans (
   market TEXT NOT NULL, session_day TEXT NOT NULL, at TEXT NOT NULL, result TEXT NOT NULL,
   PRIMARY KEY (market, session_day));

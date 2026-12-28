@@ -346,6 +346,7 @@ class Desk:
         with self.store.tx() as c:
             for sym, p in held.items():
                 self._update_position(c, market, p, ready[sym])
+            self._record_benchmark(c, code, [ready[s] for s in cfg.symbols if s in ready])
             healthy, breadth = market_healthy([ready[s] for s in cfg.symbols if s in ready], strategy.trend_days)
             found = []
             if healthy:
@@ -356,6 +357,21 @@ class Desk:
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
                 "checked": len(ready), "no_data": late, "above_trend_pct": round(breadth * 100),
                 "healthy": healthy, "signals": len(found), **outcome})))
+
+    def _record_benchmark(self, c, code: str, watchlist: list) -> None:
+        """Save each session's average watchlist return, so score.py can compare the desk with holding."""
+        saved = c.execute("SELECT MAX(session_day) FROM benchmark WHERE market=?", (code,)).fetchone()[0]
+        moves: dict[str, list[float]] = {}
+        for bars in watchlist:
+            for i in range(len(bars) - 1, 0, -1):  # newest first, back to the last saved session
+                day = bars[i].day.isoformat()
+                if day <= saved if saved else i < len(bars) - 1:
+                    break
+                move = bars[i].close / bars[i - 1].close - 1
+                if abs(move) <= JUMP:  # a bigger one is probably a split
+                    moves.setdefault(day, []).append(move)
+        c.executemany("INSERT INTO benchmark VALUES (?,?,?)",
+                      [(code, day, sum(m) / len(m)) for day, m in moves.items()])
 
     def _update_position(self, c, market: Market, p: dict, bars: list) -> None:
         last = bars[-1].close

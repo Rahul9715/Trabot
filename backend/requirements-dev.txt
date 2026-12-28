@@ -1,0 +1,4 @@
+# Test-only libraries. They aren't installed on the server.
+-r requirements.txt
+pandas_market_calendars==5.7.3  # MIT. Independent check of the holidays in app/stocks/markets.py
+quantstats==0.0.86              # Apache-2.0. Independent check of the maths in app/stocks/score.py
