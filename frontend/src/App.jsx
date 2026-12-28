@@ -1,11 +1,11 @@
 import React,{useEffect,useState,useMemo} from 'react';
+import {call} from './api.js';
 import {OptionsTab,Sources} from './Options.jsx';
 import {BacktestTab} from './Backtest.jsx';
 import {StocksTab} from './Stocks.jsx';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
 
-const API='http://127.0.0.1:8000';
 const TABS=[
   {id:'dashboard',label:'Dashboard'},
   {id:'stocks',label:'Stocks'},
@@ -79,10 +79,6 @@ export default function App(){
   const [afType,setAfType]=useState('');
   const [afDate,setAfDate]=useState('');
 
-  async function call(path,method='GET',body){
-    const r=await fetch(API+path,{method,headers:{'Content-Type':'application/json'},...(body!==undefined?{body:JSON.stringify(body)}:{})});
-    const j=await r.json();if(!r.ok) throw Error(j.detail||'Request failed');return j;
-  }
   async function refresh(){
     try{
       const [s,a,o,m,i,ev,cs,ap]=await Promise.all([
@@ -586,7 +582,7 @@ export default function App(){
     {tab==='suggestions'&&<>
       <section className="panel">
         <div className="panel-title"><BrainCircuit/> Trade candidates ({candidates.length})
-          <button className="secondary" onClick={()=>window.location.assign(`${API}/api/candidates/export`)}>Export CSV</button>
+          <button className="secondary" onClick={()=>window.location.assign('/api/candidates/export')}>Export CSV</button>
         </div>
         <div className="filter-row">
           <Filter size={14} className="filter-icon"/>

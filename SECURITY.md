@@ -11,4 +11,6 @@ This is an early-stage trading software prototype. Do not enable live trading wi
 Report suspected vulnerabilities privately to the repository owner. Do not include real trading credentials, personal account data, or live order identifiers in public issues.
 
 ## Current limitations
-The application is not production-hardened. Authentication/authorisation, broker lifecycle reconciliation, resilient recovery, deployment hardening, and independent security review remain outstanding. See `README.md` and `REVIEW_REPORT.md`.
+The dashboard and API need a login with a password and an authenticator app. `docs/SECURITY_TEST.md` lists what was tested, fixed and left open.
+
+The application is not production-hardened. Broker lifecycle reconciliation, resilient recovery, deployment hardening, and independent security review remain outstanding. See `README.md` and `REVIEW_REPORT.md`.

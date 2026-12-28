@@ -48,6 +48,8 @@ npm run dev
 
 Dashboard: http://127.0.0.1:5173
 
+The first time, the backend prints a setup code. Enter it in the dashboard to create your login (password plus an authenticator app). See `docs/SECURITY_TEST.md` for how the login works and what to do if you lose your phone.
+
 Backend tests:
 
 ```bash
@@ -60,6 +62,6 @@ See `ARCHITECTURE.md`, `CHANGELOG.md`, `REVIEW_REPORT.md`, `CODEX.md` and `SECUR
 
 ## Outstanding work
 
-Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, authentication/security hardening, and compliance review remain outstanding.
+Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, and compliance review remain outstanding.
 
 A passing health/readiness check is not proof of production readiness and is not a trade signal.

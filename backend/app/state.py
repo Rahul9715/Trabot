@@ -1,9 +1,12 @@
+import threading
 from datetime import datetime, timezone, date
 from zoneinfo import ZoneInfo
 from .config import STARTING_CAPITAL, MAX_RISK_PER_TRADE, MAX_TRADES_PER_DAY, MAX_OPEN_POSITIONS
 
 class RuntimeState:
     def __init__(self):
+        # Hold while checking limits and recording an order, so parallel requests cannot pass the same check.
+        self.order_lock = threading.RLock()
         self.approval = None
         self.ticks = {}
         self.orders = []

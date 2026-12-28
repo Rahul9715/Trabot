@@ -132,6 +132,7 @@ class LiveDesk(Desk):
 
     def cycle(self, code: str) -> None:
         with self.lock:
+            self.store.put(f"heartbeat:{code}", self.clock().isoformat())  # also when there is nothing to do
             held = self.store.all("SELECT symbol FROM positions WHERE market=?", code)
             busy = held or self.open_orders(code)
             if not self.active and not busy:

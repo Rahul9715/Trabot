@@ -14,16 +14,18 @@ class UpstoxFeed:
     def start(self, instrument_keys: list[str]):
         if not UPSTOX_ACCESS_TOKEN:
             raise RuntimeError("Set UPSTOX_ACCESS_TOKEN before starting live feed.")
+        self.stop()   # one stream at a time; reconnecting must not leave the old one running
         import upstox_client
         cfg = upstox_client.Configuration()
         cfg.access_token = UPSTOX_ACCESS_TOKEN
         api_client = upstox_client.ApiClient(cfg)
-        self.streamer = upstox_client.MarketDataStreamerV3(api_client, instrument_keys, "full")
+        streamer = self.streamer = upstox_client.MarketDataStreamerV3(api_client, instrument_keys, "full")
 
         def on_open(*args):
             state.connected = True
         def on_close(*args):
-            state.connected = False
+            if self.streamer is streamer:   # ignore a replaced stream closing late
+                state.connected = False
         def on_error(*args):
             state.connected = False
         def on_message(message):

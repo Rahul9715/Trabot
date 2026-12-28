@@ -89,6 +89,21 @@ def stop() -> None:
         runner.stop()
 
 
+def heartbeat_ages() -> dict[str, int | None]:
+    """Seconds since each market's engines last ran, for the paper or real engine that is further behind.
+
+    None until one has run; empty if the engine is off.
+    """
+    if not config.STOCKS_ENGINE_ENABLED:
+        return {}
+    ages = {}
+    for code in MARKETS:
+        beats = [(d.clock(), d.store.get(f"heartbeat:{code}")) for d in (desk(), live_desk())]
+        ages[code] = max((int((now - datetime.fromisoformat(b)).total_seconds()) for now, b in beats if b),
+                         default=None)
+    return ages
+
+
 def emergency_halt() -> None:
     """Called by the dashboard's emergency kill switch. Halts both books, real money first."""
     try:

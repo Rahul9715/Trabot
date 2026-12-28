@@ -567,6 +567,17 @@ def test_the_paper_split_route_cannot_change_a_real_position(web, w):
     assert w.position()["qty"] == 2 * p["qty"]
 
 
+def test_health_shows_whichever_engine_is_further_behind(web, w):
+    assert api.heartbeat_ages() == {"IN": None, "US": None}
+    w.paper.cycle("IN")
+    w.live.cycle("IN")
+    w.now += timedelta(seconds=300)
+    w.paper.cycle("IN")
+    assert api.heartbeat_ages()["IN"] == 300
+    w.live.cycle("IN")
+    assert api.heartbeat_ages()["IN"] == 0
+
+
 def test_switching_through_the_api(web, w):
     web.app.dependency_overrides[api.require_recent_mfa] = lambda: None
     assert web.get("/api/stocks/overview").json()["mode"] == "PAPER"
