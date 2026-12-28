@@ -169,6 +169,14 @@ def test_india_list_finds_stocks_and_every_option_underlying():
     assert list(u.underlyings["NIFTY"].lots) == [date(2027, 2, 2), date(2027, 2, 9)]
 
 
+def test_funds_are_left_out_because_momentum_mistakes_cash_for_strength():
+    fund = {**INSTRUMENTS[0], "trading_symbol": "LIQUIDCASE", "instrument_key": "NSE_EQ|INF0R8F01042"}
+    assert "LIQUIDCASE" not in parse_india([*INSTRUMENTS, fund], []).keys
+    rows = [{"trading_symbol": s, "instrument_key": s, "name": n} for s, n in (
+        ("TQQQ", "ProShares UltraPro QQQ"), ("SPY", "SPDR S&P 500 ETF Trust"), ("AAPL", "Apple Inc"), ("NTRS", "Northern Trust"))]
+    assert set(parse_us(rows).keys) == {"AAPL", "NTRS"}
+
+
 def test_us_list_skips_untradable_and_odd_symbols():
     rows = [{"trading_symbol": s, "instrument_key": f"US_EQ|{s}", "tradable": t}
             for s, t in (("AAPL", True), ("BRK.B", True), ("OLD", False), ("ABC-WT", True), ("TOOLONG", True))]
@@ -304,7 +312,9 @@ def test_scan_covers_everything_in_batches_and_survives_a_restart(world):
     before = world.scanner.store.all("SELECT id FROM setups")
     world.cycle(times=2)
     assert world.scanner.store.all("SELECT id FROM setups") == before
-    assert set(world.setups("OPTIONS")) == {"NIFTY", "S01"}
+    options = world.setups("OPTIONS")
+    assert {s: x["status"] for s, x in options.items()} == {"NIFTY": "WAITING", "S01": "LISTED"}
+    assert "only tested on Nifty" in options["S01"]["note"]
 
 
 def test_scan_waits_for_complete_prices_and_keeps_the_alert(world):
@@ -365,16 +375,16 @@ def test_nothing_trades_until_switched_on(world):
     assert world.setups("MONTHLY")["S59"]["status"] == "EXPIRED"
 
 
-def test_monthly_buys_the_best_two_once(world):
+def test_monthly_buys_the_best_five_once(world):
     trades = bought(world)
-    assert sorted(t["symbol"] for t in trades) == ["S58", "S59"]
+    assert sorted(t["symbol"] for t in trades) == ["S55", "S56", "S57", "S58", "S59"]
     world.cycle()
-    assert len(world.trades(style="MONTHLY")) == 2
+    assert len(world.trades(style="MONTHLY")) == 5
     t = trades[0]
-    assert t["qty"] * t["entry"] <= 25_000 and t["entry"] > t["mark"]  # slippage is against the trade
-    assert t["max_loss"] <= 5_000
+    assert t["qty"] * t["entry"] <= 10_000 and t["entry"] > t["mark"]  # slippage is against the trade
+    assert t["max_loss"] <= 2_000
     account = world.scanner.account("MONTHLY")
-    assert account["pnl"] < 0 and account["free"] < 2_000  # costs count from the start
+    assert account["pnl"] < 0 and account["free"] < 5_000  # costs count from the start
     assert audit.verify_chain()["valid"]
 
 
@@ -388,7 +398,7 @@ def test_stop_sells_and_the_money_is_free_the_next_day(world):
     assert done["pnl"] == pytest.approx(expected)
     free = world.scanner.account("MONTHLY")["free"]
     world.now = at("2027-02-02T10:00:00+05:30")
-    assert world.scanner.account("MONTHLY")["free"] > free + 15_000
+    assert world.scanner.account("MONTHLY")["free"] > free + 6_000
 
 
 def test_stale_price_never_trades_and_raises_an_alert(world):
@@ -580,10 +590,46 @@ def test_stale_chain_is_not_traded(world):
 
 
 # ── limits and controls ──────────────────────────────────────────────────────
+def test_five_ordinary_stops_dont_end_the_monthly_test(world):
+    """The rupee limit equals five planned losses, and this style fell further than that in every backtest."""
+    for t in bought(world):
+        world.feeds["IN"].live[t["key"]]["price"] = t["entry"] * 0.78
+    world.cycle("2027-02-01T10:30:00+05:30")
+    assert world.scanner.pnl("MONTHLY") < -10_000 and not world.scanner.store.get("stopped:MONTHLY")
+
+
+def test_monthly_position_size_follows_the_account(world):
+    scanned(world)
+    s = world.scanner
+    s.switch(True)
+    s.store.run("INSERT INTO paper_trades (id,setup_id,style,market,symbol,key,rule,direction,qty,fx,entry,entry_charges,stop,high,"
+                "last_close,max_loss,tied,mark,mark_at,pnl,opened_day,opened_at,closed_day) SELECT 'old',id,style,market,'OLD','k',rule,1,1,1,1,0,1,1,1,1,0,1,'',"
+                "50000,'2026-12-01','2026-12-01','2026-12-02' FROM setups LIMIT 1")
+    s.store.run("UPDATE paper_trades SET closed_at='2026-12-02', style='MONTHLY' WHERE id='old'")
+    world.cycle("2027-02-01T09:21:00+05:30")
+    new = [t for t in world.trades(style="MONTHLY") if t["id"] != "old"]
+    assert len(new) == 5 and all(18_000 < t["qty"] * t["entry"] <= 20_000 for t in new)
+
+
+def test_a_held_stock_without_a_month_end_price_is_kept(world):
+    """Its rank is unknown, which is not the same as having dropped out."""
+    held = [t["symbol"] for t in bought(world)]
+    feed = world.feeds["IN"]
+    for s in feed.history:
+        feed.history[s] = series(date(2027, 2, 26), step=0.05 + int(s[1:]) * 0.01) if s != "NIFTY" else \
+            series(date(2027, 2, 26), start=20000, step=20)
+    feed.history["S59"] = feed.history["S59"][:-1]
+    for t in feed.live.values():
+        t["at"] = at("2027-02-26T15:29:00+05:30")
+    world.cycle("2027-02-26T17:00:00+05:30", times=2)
+    assert world.scanner.store.get("monthly")["month"] == "2027-03" and "S59" in held
+    assert "S59" not in world.scanner.store.get("monthly")["best"] and not world.trades(symbol="S59")[0]["exit_reason"]
+
+
 def test_daily_loss_and_drawdown_stop_new_trades_in_that_style_only(world):
     trades = bought(world)
     for t in trades:
-        world.feeds["IN"].live[t["key"]]["price"] = t["entry"] * 0.78
+        world.feeds["IN"].live[t["key"]]["price"] = t["entry"] * 0.5
     world.cycle("2027-02-01T10:30:00+05:30")
     s = world.scanner
     assert s._blocked("MONTHLY", "2027-02-01") == "Stopped at its drawdown limit"
@@ -650,7 +696,7 @@ def test_routes_and_the_kill_switch(world, monkeypatch):
     t = bought(world)[0]
     client = TestClient(main.app, raise_server_exceptions=False)
     view = client.get("/api/scanner/overview").json()
-    assert view["mode"] == "PAPER" and len(view["open"]) == 2 and len(view["styles"]) == 5
+    assert view["mode"] == "PAPER" and len(view["open"]) == 5 and len(view["styles"]) == 5
     assert client.patch("/api/scanner/settings", json={"capital": 1}).status_code == 422
     assert client.post(f"/api/scanner/trades/{t['id']}/close", json={}).status_code == 200
     assert client.post("/api/scanner/trades/nope/close", json={}).status_code == 409

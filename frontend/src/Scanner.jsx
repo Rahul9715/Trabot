@@ -12,7 +12,7 @@ const EVIDENCE={
   INTRADAY:'About break-even in a small test (119 trades, 2023 to 2024). No proven edge.',
   SWING:'Lost money on unseen prices from 2022 to 2026.',
   SWING_US:'Lost money on unseen prices from 2018 to 2026.',
-  MONTHLY:'Best lead, not proven: +130% against +46% for a Nifty 50 fund from 2022 to 2026, in only 24 trades. Holding 1, 3 or 4 stocks made +14% to +58%, so much of it may be luck. It fell 39% at its worst.',
+  MONTHLY:'About level with a Nifty 50 fund: +43% against +46% from Nov 2022 to Dec 2026, in 78 trades. It fell 37% at its worst.',
   OPTIONS:'About break-even on Nifty from 2022 to 2026, with large swings. Not tested on stock options.',
 };
 const FIELDS=[['risk_per_trade','Risk per trade (₹)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
@@ -136,7 +136,7 @@ function Limits({d,act,busy}){
     <div className="config-grid">
       {field('Paper capital for each style (₹)',f.capital,v=>setF(p=>({...p,capital:v})),1000)}
       {field('Stop a style for the day after losing (₹)',f.daily_loss_limit,v=>setF(p=>({...p,daily_loss_limit:v})),500)}
-      {field('Stop a style after falling this far from its best (₹)',f.max_drawdown,v=>setF(p=>({...p,max_drawdown:v})),500)}
+      {field('Stop a style after falling this far from its best (₹). Monthly picks stop at 45% instead',f.max_drawdown,v=>setF(p=>({...p,max_drawdown:v})),500)}
     </div>
     <div className="scan-styles">{d.styles.map(({id,label})=><fieldset key={id} className="stock-fieldset"><legend>{label}</legend>
       <label className="toggle-row"><input type="checkbox" checked={f[id].trade} onChange={e=>setF(p=>({...p,[id]:{...p[id],trade:e.target.checked}}))}/> <span>Paper trade these setups</span></label>

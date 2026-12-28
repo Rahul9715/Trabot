@@ -95,10 +95,10 @@ The same rules on prices they were not written with, after costs:
 | US, 14 of the 35 watchlist stocks | Momentum | Mar 2018 to Dec 2026 | | +44% | +622% |
 | | Breakout | Mar 2018 to Dec 2026 | | +114% | +622% |
 
-| India, every liquid stock | Momentum | Nov 2022 to Dec 2026 | 57 | +19.9% | +46% (Nifty 50 fund) |
-| | Breakout | Nov 2022 to Dec 2026 | 67 | +17.6% | +46% (Nifty 50 fund) |
+| India, every liquid stock | Momentum | Nov 2022 to Dec 2026 | 65 | +27.8% | +46% (Nifty 50 fund) |
+| | Breakout | Nov 2022 to Dec 2026 | 66 | +21.4% | +46% (Nifty 50 fund) |
 
-Checking every liquid stock did better than the short list, but the difference could be chance (t = 0.6 for both), and it still trailed a Nifty 50 fund.
+Checking every liquid stock did better than the short list, but the difference could be chance (t = 0.6 for both). With slightly different handling of missing prices, Momentum made +37% and Breakout lost 18%, which shows how much luck is involved. The backtest leaves out the desk's drawdown halt, and it still trailed a Nifty 50 fund.
 
 Both strategies trailed simply holding in both markets. The watchlists were chosen recently, which flatters every column. The other 21 US stocks weren't in the data. Sources are in [SCANNER.md](SCANNER.md#data).
 

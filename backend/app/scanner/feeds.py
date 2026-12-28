@@ -53,7 +53,9 @@ def parse_india(rows: Iterable[dict], intraday: Iterable[dict]) -> Universe:
     keys, lots = {}, {}
     for r in rows:
         kind = r.get("instrument_type")
-        if r.get("segment") == "NSE_EQ" and kind == "EQ" and r.get("security_type", "NORMAL") == "NORMAL":
+        # ISINs starting with INF are fund units. A cash fund barely moves, which momentum mistakes for strength.
+        if r.get("segment") == "NSE_EQ" and kind == "EQ" and r.get("security_type", "NORMAL") == "NORMAL" \
+                and not r["instrument_key"].startswith("NSE_EQ|INF"):
             keys[r["trading_symbol"]] = r["instrument_key"]
         elif r.get("segment") == "NSE_FO" and kind in ("CE", "PE") and r.get("underlying_key") and r.get("lot_size"):
             day = datetime.fromtimestamp(r["expiry"] / 1000, INDIA.tz).date()
@@ -70,9 +72,13 @@ def parse_india(rows: Iterable[dict], intraday: Iterable[dict]) -> Universe:
     return Universe(keys, short, found)
 
 
+# The US list has no reliable type for funds, so go by the names their issuers use.
+US_FUND = re.compile(r"\b(ETF|ETN|FUND|ISHARES|SPDR|PROSHARES|DIREXION|VANGUARD|INVESCO QQQ|GRANITESHARES|WISDOMTREE)\b", re.I)
+
+
 def parse_us(rows: Iterable[dict]) -> Universe:
     return Universe({r["trading_symbol"]: r["instrument_key"] for r in rows
-                     if r.get("tradable", True) and re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", r.get("trading_symbol", ""))})
+                     if r.get("tradable", True) and not US_FUND.search(r.get("name") or "") and re.fullmatch(r"[A-Z]{1,5}(\.[A-Z])?", r.get("trading_symbol", ""))})
 
 
 def _num(value) -> float | None:

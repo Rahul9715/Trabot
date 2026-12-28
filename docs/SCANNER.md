@@ -11,15 +11,15 @@ broker client, and the real-money switches in the Stocks tab don't affect it.
 | Intraday | The liquid NSE stocks from the last scan | Break of the first 15 minutes' range in the 3 stocks with the most unusual volume, long or short. Closed by 15:10. | Allowed |
 | Held for days, India | Every NSE stock that trades ₹5 crore a day and costs ₹20 or more, about 1,000 | 20-day high on heavy volume, or a sharp dip in an uptrend. Held for up to 15 sessions. | List only |
 | Held for days, US | The 1,000 most traded US stocks that Upstox offers | The same two rules | List only |
-| Reviewed monthly, India | The 200 most traded NSE stocks | Twelve-month momentum. Holds the best 2, and keeps a stock while it ranks in the top 20. | Allowed |
-| Options, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Allowed |
+| Reviewed monthly, India | The 200 most traded NSE stocks | Twelve-month momentum. Holds the best 5, and keeps a stock while it ranks in the top 20. | Allowed |
+| Options, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Nifty only. The rest are listed, because the rule was only tested on Nifty |
 
 Paper trading as a whole starts switched off. Turn it on in the tab.
 
 Not offered: US options and futures, which Indian residents can't trade through the remittance route, and US
 intraday trades, where costs and next-day settlement rule them out at this account size.
 
-"Every liquid stock" leaves out only thinly traded ones. In December 2026 about 1,000 of 3,500 NSE stocks passed,
+"Every liquid stock" leaves out funds and thinly traded stocks. In December 2026 about 1,000 of 3,500 NSE stocks passed,
 and they made up 98% of all trading by value. The rest can move a lot between two trades, so a stop or a small
 paper fill there would mean little.
 
@@ -49,6 +49,7 @@ total than the real account would hold.
 - An entry needs a working audit ledger. An exit doesn't.
 - A 30% overnight jump pauses the trade until you say whether it was a split.
 - Each style stops for the day at the daily loss limit, and stops completely at the drawdown limit.
+  Monthly picks stop at 45% below their best instead, because they fell 30% to 40% in every version tested.
 - The dashboard's emergency kill switch halts the scanner too.
 
 ### Costs
@@ -74,11 +75,11 @@ All results are after costs. Reproduce them with `python -m scripts.scanner_back
 isn't in the repository.
 
 The rules for days-long and stock-desk trades were written using prices up to October 2022 (India) and February
-2018 (US). Everything after that was unseen. They were run on it once, and not adjusted afterwards.
+2018 (US). Everything after that was unseen. They were run on it once, and not adjusted afterwards, except for monthly momentum (see below).
 
 | Rule | Unseen period | Result | Buy and hold |
 |---|---|---|---|
-| Monthly momentum, 2 stocks | Nov 2022 to Dec 2026 | **+130%**, worst fall 39%, 24 trades. Holding 1, 3 or 4 stocks instead: +14% to +58% | +46% (Nifty 50 fund) |
+| Monthly momentum, 5 stocks | Nov 2022 to Dec 2026 | +43%, worst fall 37%, 78 trades | +46% (Nifty 50 fund) |
 | 20-day high, India, one ₹50,000 position | Nov 2022 to Dec 2026 | −15%, 71 trades | +46% |
 | Dip in an uptrend, India, one ₹50,000 position | Nov 2022 to Dec 2026 | −11%, 215 trades | +46% |
 | 20-day high, US | Mar 2018 to Dec 2026 | −0.10R a trade, t = −3.5 and −4.3 in the two halves | |
@@ -90,31 +91,33 @@ R is the planned loss. The results for a single position don't compound.
 
 The days-long rules above were tested on the 500 most traded stocks, not 1,000.
 
-**Monthly momentum is a lead, not a proven edge.**
-- Its monthly lead over the fund has t = 0.93. About 2 is the usual bar.
-- Four versions were compared (6 or 12 months, 2 or 5 stocks). Both 6-month versions lost to the fund in both
-  periods. The 12-month version was chosen because it did best before November 2022, but the later results were
-  on screen at the same time, so that period is not perfectly clean.
-- The default holds 2 stocks, which did best of the four settings below. Expect something nearer the others. A
-  spread that wide is a sign of luck.
+**Monthly momentum is a lead, not a proven edge.** A review found that the first result published here, +130% with
+2 stocks, came from two trades (CUPID and RVNL). Without those two stocks it lost 38%. It also bought cash funds,
+which look strong to this rule because they hardly move, and the live limits would have stopped it early. Funds are
+now left out, the position size follows the account, and it stops at a 45% fall instead of ₹10,000.
 
-  | Stocks held | 2011 to Oct 2022 (fund: +259%) | Unseen, Nov 2022 to Dec 2026 (fund: +46%) | Worst fall, unseen | Trades, unseen | t, unseen |
-  |---|---|---|---|---|---|
-  | 1 | +298% | +14% | 26% | 12 | −0.29 |
-  | **2 (default)** | +553% | +130% | 39% | 24 | 0.93 |
-  | 3 | +503% | +55% | 39% | 42 | 0.29 |
-  | 4 | +462% | +58% | 29% | 57 | 0.31 |
+To see how much depends on luck, the test below starts with ₹50,000 in every month and runs for 36 months:
 
-- The worst fall before November 2022 was 47%. The data drops stocks a year after they are delisted, which
-  flatters older results.
-- The default ₹10,000 drawdown limit would have stopped it during falls that size.
+| Stocks held | Started 2011 to 2019: median (range) | Nifty fund, median | Started Oct 2022 to Nov 2023: median (range) | Nifty fund, median |
+|---|---|---|---|---|
+| 2 | +72% (−4% to +176%) | +41% | +115% (+46% to +227%) | +32% |
+| **5 (default)** | +67% (−2% to +148%) | +41% | +33% (−1% to +65%) | +32% |
+
+- One continuous run with 5 stocks made +43% from Nov 2022 to Dec 2026, against +46% for the fund, and fell 37%.
+  Its monthly lead over the fund has t = 0.14. About 2 is the usual bar. With 2 stocks it made +174%, with t = 1.22.
+- The default is 5 stocks although 2 did better, because 2 stocks depend on one or two lucky trades. Five also give
+  about three times as many trades to judge it by.
+- Overlapping 36-month runs share most of their trades, so 14 runs are not 14 separate tests.
+- Many versions have now been compared on the later period (6 or 12 months, 1 to 10 stocks, with and without funds).
+  It is no longer unseen for this rule.
+- The data drops stocks a year after they are delisted, which flatters older results.
 - The same idea lost to an equal-weight list of liquid US stocks in both periods, so it isn't used there.
 
 **Intraday:** 119 trades in 99 stocks, September 2023 to February 2024. +0.10R a trade in the first half and
 −0.01R in the second. That is break-even, on too little data to say more. The rule was picked from 12 versions.
 
-**Options:** 297 Nifty spreads, February 2022 to November 2026. −0.05R a trade in the first half (−₹35,813) and
-+0.05R in the second (+₹33,998). Break-even, with large swings. The rule was picked from about 24 versions. The
+**Options:** 297 Nifty spreads, February 2022 to November 2026. −0.05R a trade in the first half (−₹30,274) and
++0.03R in the second (+₹13,389), with the live limits of ₹5,000 risk and ₹50,000. Break-even, with large swings. The rule was picked from about 24 versions. The
 data has no bid or ask, so half a percent either side was assumed. Narrower spreads that risk less money did
 clearly worse, because fees are fixed. Stock options were not tested, as no free data was found.
 
@@ -138,4 +141,4 @@ These are third-party copies and were not checked against the exchanges.
 - Dividends, rights issues and changes to option contracts after a corporate action aren't handled.
 - Events such as results and budgets aren't considered.
 - The NSE calendar ends on 31 December 2027.
-- There has been no independent review.
+- Reviews so far were done by other Claude sessions, which can share the same blind spots.

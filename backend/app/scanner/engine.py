@@ -24,7 +24,7 @@ from ..stocks.markets import MARKETS, CalendarError, Market, Session
 from ..stocks.store import Store, utcnow
 from . import costs, rules
 from .feeds import Tick
-from .settings import INTRADAY, LABELS, MARKET_OF, MONTHLY, OPTIONS, SWING, SWING_US, STYLES, ScannerSettings
+from .settings import INTRADAY, LABELS, MARKET_OF, MONTHLY, MONTHLY_MAX_FALL, OPTIONS, SWING, SWING_US, STYLES, ScannerSettings
 
 log = logging.getLogger("trabot.scanner")
 
@@ -272,10 +272,12 @@ class Scanner:
                     above = len(b) >= 200 and b[-1].close > rules.sma(b, 200)
                     state["ranks"][symbol] = [turnover, above, rules.momentum(b), b[-1].close]
                 if symbol in universe.underlyings and (s := rules.trend(b)):
-                    self._list(c, OPTIONS, code, symbol, universe.underlyings[symbol].key, s, nxt.day)
+                    self._list(c, OPTIONS, code, symbol, universe.underlyings[symbol].key, s, nxt.day,
+                               symbol == rules.OPTION_TESTED, "Listed only: this rule was only tested on Nifty options")
             state["todo"] = state["todo"][BATCH:]
             state["checked"] += len(ready)
             state["no_data"] += len(batch) - len(ready)
+            state["missing"] += [s for s in batch if s not in ready]
             if not state["todo"]:
                 state["finished_at"] = utcnow()
                 if code == "IN":
@@ -303,7 +305,7 @@ class Scanner:
                 **{s: universe.keys[s] for s in stocks}}
         state = {"day": done.day.isoformat(), "listed": len(universe.keys), "liquid": len(stocks),
                  "underlyings": len(universe.underlyings), "stocks": stocks, "keys": keys, "todo": list(keys),
-                 "checked": 0, "no_data": 0, "ranks": {}, "finished_at": None}
+                 "checked": 0, "no_data": 0, "missing": [], "ranks": {}, "finished_at": None}
         self.store.put(f"scan:{code}", state)
         return state
 
@@ -317,6 +319,8 @@ class Scanner:
             best = rules.rank([(s, *r[:3]) for s, r in state["ranks"].items()])[:rules.MOMENTUM_KEEP]
             self.store.put("monthly", {"month": month, "ranked_on": done.isoformat(), "best": best})
             for t in self.store.all("SELECT id, symbol FROM paper_trades WHERE style='MONTHLY' AND closed_at IS NULL"):
+                if best and t["symbol"] in state.get("missing", []):
+                    continue  # no price that day, so its rank is unknown
                 if t["symbol"] not in best:
                     why = f"No longer among the {rules.MOMENTUM_KEEP} strongest stocks" if best else "Most stocks are in a downtrend"
                     c.execute("UPDATE paper_trades SET exit_reason=COALESCE(exit_reason,?) WHERE id=?", (why, t["id"]))
@@ -471,7 +475,8 @@ class Scanner:
             return self._note(x, "Waiting for a USD/INR rate")
         cfg, account = self.settings.style(style), self.account(style)
         value = min(account["free"], account["equity"] / cfg.max_positions) / fx
-        qty, refusal = rules.stock_size(style, price, x["stop_distance"], cfg.risk_per_trade / fx, value)
+        risk = cfg.risk_per_trade * (account["equity"] / self.settings.capital if style == MONTHLY else 1)
+        qty, refusal = rules.stock_size(style, price, x["stop_distance"], risk / fx, value)
         if refusal:
             return self._note(x, refusal, skip=True)
         fee = costs.charges(style, "BUY" if side > 0 else "SELL", price, qty)
@@ -638,8 +643,9 @@ class Scanner:
                 record_event("SCANNER_DAILY_LOSS_LOCK", {"style": style, "day": day, "limit_inr": cfg.daily_loss_limit})
             peak = max(self.store.get(f"peak:{style}", 0.0), a["pnl"])
             self.store.put(f"peak:{style}", peak)
-            if peak - a["pnl"] >= cfg.max_drawdown and not self.store.get(f"stopped:{style}"):
+            limit = MONTHLY_MAX_FALL * (cfg.capital + peak) if style == MONTHLY else cfg.max_drawdown
+            if peak - a["pnl"] >= limit and not self.store.get(f"stopped:{style}"):
                 why = f"{LABELS[style]} stopped: it is ₹{peak - a['pnl']:,.0f} below its best result"
                 self.store.put(f"stopped:{style}", why)
                 self.store.alert(market.code, f"drawdown:{style}", why, "ERROR")
-                record_event("SCANNER_DRAWDOWN_STOP", {"style": style, "limit_inr": cfg.max_drawdown})
+                record_event("SCANNER_DRAWDOWN_STOP", {"style": style, "limit_inr": round(limit, 2)})

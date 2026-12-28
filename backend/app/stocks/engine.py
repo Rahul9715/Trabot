@@ -368,7 +368,18 @@ class Desk:
         bars = self.data[code].daily_bars(wanted, self._first_bar(done), done.day)
         ready = {s: b for s, b in bars.items() if b and b[-1].day == done.day}
         late = [s for s in wanted if s not in ready]
-        if any(s in late for s in held) or len(ready) < MIN_COVERAGE * len(wanted):
+        # A stock with no price for the session before either is probably suspended or delisted. Waiting for it would
+        # stop the trailing stops and exits of every other position.
+        before = market.last_completed(done.open).day
+        gone = [s for s in held if s in late and not (bars.get(s) and bars[s][-1].day >= before)]
+        for s in held:
+            if s in gone:
+                self.store.alert(code, f"noprice:{s}", f"{s} has had no daily price since "
+                                 f"{bars[s][-1].day if bars.get(s) else 'it was bought'}. It may be suspended or "
+                                 "delisted, so its stop can't move. Check it with your broker.", "ERROR")
+            else:
+                self.store.clear(code, f"noprice:{s}")
+        if any(s in late and s not in gone for s in held) or len(ready) < MIN_COVERAGE * (len(wanted) - len(gone)):
             raise DataError(f"Waiting for complete {done.day} prices for {', '.join(late[:8])}"
                             f"{' and more' if len(late) > 8 else ''}")
 
@@ -377,7 +388,8 @@ class Desk:
         nxt = market.next_session(done.day)
         with self.store.tx() as c:
             for sym, p in held.items():
-                self._update_position(c, market, p, ready[sym])
+                if sym in ready:
+                    self._update_position(c, market, p, ready[sym])
             self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
             healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready], strategy.trend_days)
             found = []

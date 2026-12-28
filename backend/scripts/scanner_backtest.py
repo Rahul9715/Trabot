@@ -151,6 +151,20 @@ def short_term(market: str, risk: float, cap: float, folder: str, hold: str) -> 
 
 
 # ── monthly momentum ─────────────────────────────────────────────────────────
+def is_fund(symbol: str, folder: str) -> bool:
+    """The daily data's own symbol list sits beside its folder. ISINs starting with INF are fund units."""
+    if " " in symbol:  # an index
+        return True
+    if folder not in _isins:
+        path = os.path.join(os.path.dirname(os.path.normpath(folder)), "isin_symbol_map.json")
+        listed = json.load(open(path))["sym2isin"] if os.path.exists(path) else {}
+        _isins[folder] = {s.lower() for s, isin in listed.items() if isin.startswith("INF")}
+    return symbol.lower() in _isins[folder]
+
+
+_isins: dict = {}
+
+
 def month_ends(path: str) -> tuple[str, list[tuple]]:
     bars, out = read_daily(path), []
     for i in range(200, len(bars) - 1):
@@ -165,13 +179,39 @@ def month_ends(path: str) -> tuple[str, list[tuple]]:
 def momentum(capital: float, slots: int, folder: str, hold: str) -> None:
     by_month = defaultdict(dict)
     with Pool() as pool:
-        for symbol, rows in pool.imap_unordered(month_ends, sorted(glob.glob(os.path.join(folder, "*.csv"))), chunksize=16):
+        paths = [p for p in sorted(glob.glob(os.path.join(folder, "*.csv"))) if not is_fund(os.path.basename(p)[:-4], folder)]
+        for symbol, rows in pool.imap_unordered(month_ends, paths, chunksize=16):
             for day, *row in rows:
                 by_month[(day.year, day.month)][symbol] = (day, *row)
     fund = read_daily(hold)
     where = {b.day: i for i, b in enumerate(fund)}
     bars = functools.lru_cache(maxsize=None)(lambda s: {b.day: b for b in read_daily(os.path.join(folder, s + ".csv"))})
     ends = [i for i in range(200, len(fund) - 1) if fund[i].day.month != fund[i + 1].day.month and fund[i].day.year >= 2011]
+    ranks = {}
+    for i in ends:
+        today = fund[i].day
+        ranks[i] = rules.rank([(s, *r[1:]) for s, r in by_month[(today.year, today.month)].items() if r[0] == today])
+    # One start proves little when a few trades decide the result, so start in every month.
+    for label, low, high in (("earlier", date.min, STARTS["IN"]), ("later", STARTS["IN"] - timedelta(5), date.max)):
+        runs = []
+        for n in range(len(ends) - START_MONTHS):
+            if low <= fund[ends[n]].day and fund[ends[n + START_MONTHS]].day < high:
+                curve, _ = momentum_run(capital, slots, fund, ends[n:n + START_MONTHS + 1], ranks, bars)
+                first, last = fund[where[curve[0][0]]].open, fund[where[curve[-1][0]]].close
+                runs.append((curve[-1][1] / capital - 1, last / first - 1))
+        if runs:
+            own = sorted(r[0] for r in runs)
+            print(f"MOMENTUM {label:8} started in each of {len(runs)} months and held for {START_MONTHS}: median "
+                  f"{statistics.median(own):+.0%}, worst {own[0]:+.0%}, best {own[-1]:+.0%}, against a median of "
+                  f"{statistics.median(r[1] for r in runs):+.0%} for the fund. Beat it in {sum(a > b for a, b in runs) / len(runs):.0%}")
+    curve, trades = momentum_run(capital, slots, fund, [*ends, len(fund) - 1], ranks, bars)
+    momentum_report(curve, trades, fund, where, hold)
+
+
+START_MONTHS = 36
+
+
+def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], ranks: dict, bars) -> tuple[list, list]:
     cash, held, curve, trades = capital, {}, [], []
 
     def sell(symbol: str, price: float, day: date) -> None:
@@ -182,11 +222,9 @@ def momentum(capital: float, slots: int, folder: str, hold: str) -> None:
         cash += price * p["qty"] - fee
         trades.append((day, (price - p["entry"]) * p["qty"] - fee - p["fee"]))
 
-    for n, i in enumerate(ends):
-        today = fund[i].day
-        rows = [(s, *r[1:]) for s, r in by_month[(today.year, today.month)].items() if r[0] == today]
-        ranked = rules.rank(rows)
-        last = ends[n + 1] if n + 1 < len(ends) else len(fund) - 1
+    for n, i in enumerate(ends[:-1]):  # the last one only ends the run
+        ranked = ranks[i]
+        last = ends[n + 1]
         for j in range(i + 1, last + 1):
             day = fund[j].day
             for s in list(held):
@@ -210,7 +248,11 @@ def momentum(capital: float, slots: int, folder: str, hold: str) -> None:
                             cash -= price * qty + fee
                             held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP), "mark": b.close}
             curve.append((day, cash + sum(p["qty"] * p["mark"] for p in held.values())))
-    for label, low, high in (("earlier", date(2011, 1, 1), STARTS["IN"]), ("unseen", STARTS["IN"], date.max)):
+    return curve, trades
+
+
+def momentum_report(curve: list, trades: list, fund: list[Bar], where: dict, hold: str) -> None:
+    for label, low, high in (("earlier", date(2011, 1, 1), STARTS["IN"]), ("later", STARTS["IN"], date.max)):
         part = [c for c in curve if low <= c[0] < high]
         peak = drop = 0.0
         for _, v in part:
@@ -352,7 +394,7 @@ def options(folder: str) -> None:
         chain = defaultdict(dict)
         for (kind, strike), p in prices.items():
             chain[strike][kind] = {"key": f"{kind}{strike}", **quote(p)}
-        deal = rules.debit_spread([{"strike": k, **v} for k, v in chain.items()], spot, s.direction, NIFTY_LOT, 6_000, 1e9, "INDEX")
+        deal = rules.debit_spread([{"strike": k, **v} for k, v in chain.items()], spot, s.direction, NIFTY_LOT, 5_000, 50_000, "INDEX")
         if isinstance(deal, str):
             refused += 1
             continue

@@ -134,6 +134,7 @@ def opening_range(open_: float, high: float, low: float, last: float, volume: fl
 
 
 # ── options: a debit spread in the direction of the underlying's trend ───────
+OPTION_TESTED = "NIFTY"        # the only underlying in the backtest, so the only one traded
 OPTION_MIN_DAYS = 2             # calendar days to expiry at entry, index options
 STOCK_OPTION_MIN_DAYS = 12      # stock options settle in shares, so they are closed a week before expiry
 STOCK_OPTION_EXIT_DAYS = 7

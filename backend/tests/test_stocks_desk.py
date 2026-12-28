@@ -530,3 +530,21 @@ def test_dashboard_kill_switch_halts_the_desk(world, monkeypatch):
     world.desk.switch(True)
     assert TestClient(main.app).post("/api/kill-switch", json={}).status_code == 200
     assert world.desk.halted and not world.desk.is_on
+
+
+def test_a_suspended_stock_doesnt_stop_the_rest_of_the_market(world):
+    world.buy()
+    bars = world.data["IN"].bars
+    close = world.position()["last_close"]
+    bars["BBB"] = trend(date(2027, 1, 5), step=0.2)
+    world.go("2027-01-05T17:00:00+05:30")  # one late evening is only a delay, so wait
+    assert "scan" in world.alerts() and "noprice:AAA" not in world.alerts()
+    bars["BBB"] = trend(date(2027, 1, 6), step=0.2)
+    world.go("2027-01-06T17:00:00+05:30")
+    assert world.desk.store.one("SELECT 1 FROM scans WHERE session_day='2027-01-06'")
+    assert "noprice:AAA" in world.alerts() and "scan" not in world.alerts()
+    assert world.position()["last_close"] == close
+    bars["AAA"] = trend(date(2027, 1, 7), step=0.3)
+    bars["BBB"] = trend(date(2027, 1, 7), step=0.2)
+    world.go("2027-01-07T17:00:00+05:30")
+    assert "noprice:AAA" not in world.alerts() and world.position()["last_close"] != close
