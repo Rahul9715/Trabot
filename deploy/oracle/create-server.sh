@@ -23,7 +23,7 @@ if grep -qx "$NAME" <<<"$servers"; then
 elif [ -n "$servers" ]; then
   die "Other servers exist ($(tr '\n' ' ' <<<"$servers")), so this one might not be free. Nothing was created."
 else
-  [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C trabot-cloud-shell -f "$KEY"
+  [ -f "$KEY" ] || ssh-keygen -q -t rsa -b 4096 -N '' -C trabot-cloud-shell -f "$KEY"
 
   vcn=$(oci network vcn list -c "$C" --display-name "$NAME" --lifecycle-state AVAILABLE | first)
   if [ -z "$vcn" ]; then
