@@ -1,0 +1,74 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -q -r backend/requirements.txt
+      - working-directory: backend
+        run: python -m compileall -q app && python -m pytest -q tests
+
+  frontend:
+    name: Dashboard build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+
+  server:
+    name: Server install (Arm)
+    # The same CPU type and Ubuntu version as the Oracle server.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    # A fork's branch is not in this repository, so the installer could not fetch it.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check scripts
+        run: shellcheck -x -e SC1090,SC1091 deploy/oracle/install.sh deploy/oracle/trabot deploy/oracle/lib/common.sh
+      - name: Install
+        env:
+          TRABOT_BRANCH: ${{ github.head_ref || github.ref_name }}
+          TRABOT_TAILSCALE: "no"
+        run: sudo --preserve-env=TRABOT_BRANCH,TRABOT_TAILSCALE bash deploy/oracle/install.sh
+      - name: Check services, restart and restore
+        run: bash deploy/oracle/tests/smoke.sh
+      - name: Show logs
+        if: failure()
+        run: sudo journalctl -u trabot -u caddy -u trabot-searxng -u trabot-health -u trabot-backup -n 100 --no-pager
+
+  ready:
+    # The server installs a commit only when this check has passed on it.
+    name: Ready to deploy
+    needs: [backend, frontend, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "All checks passed."

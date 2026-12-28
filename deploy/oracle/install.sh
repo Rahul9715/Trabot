@@ -88,7 +88,7 @@ systemctl enable -q trabot.service caddy.service
 systemctl restart trabot.service caddy.service
 wait_healthy || { journalctl -u trabot -n 30 --no-pager; die "Trabot did not start. The log is above."; }
 systemctl start trabot-backup.service || echo "The first backup failed; see: journalctl -u trabot-backup"
-systemctl enable -q --now trabot-backup.timer trabot-health.timer
+systemctl enable -q --now trabot-backup.timer trabot-health.timer trabot-deploy.timer
 
 if [ "${TRABOT_TAILSCALE:-yes}" = yes ]; then
   command -v tailscale >/dev/null || { say "Installing Tailscale"; curl -fsSL https://tailscale.com/install.sh | sh; }

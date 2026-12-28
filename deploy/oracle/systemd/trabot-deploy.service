@@ -1,0 +1,9 @@
+[Unit]
+Description=Install the latest tested Trabot version from GitHub
+After=network-online.target trabot.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trabot update --scheduled
+TimeoutStartSec=1800
