@@ -27,6 +27,20 @@ def get(path: str) -> bytes:
         return response.read()
 
 
+def engine_ages(status: dict) -> list[float]:
+    """Seconds since each market's engine last ran. Empty when there is no engine or no run yet."""
+    if "stock_engine_age_seconds" in status:
+        return [age for age in status["stock_engine_age_seconds"].values() if age is not None]
+    try:  # versions without the login show this on the overview instead
+        markets = json.loads(get("/api/stocks/overview")).get("markets", [])
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 404):  # needs a login, or has no stock engine
+            return []
+        raise
+    now = datetime.now(timezone.utc)
+    return [(now - datetime.fromisoformat(m["heartbeat"])).total_seconds() for m in markets if m.get("heartbeat")]
+
+
 def check_backend() -> tuple[list[str], str]:
     """Return (problems that a restart may fix, short description of the bot's state)."""
     try:
@@ -38,22 +52,11 @@ def check_backend() -> tuple[list[str], str]:
             status = json.loads(get("/api/status"))
     except Exception as exc:
         return [f"backend not answering ({type(exc).__name__})"], "unknown"
-    problems = []
     try:
-        overview = json.loads(get("/api/stocks/overview"))
-        # The stock engine is optional: only judge it when it has reported a heartbeat.
-        for market in overview.get("markets", []):
-            beat = market.get("heartbeat")
-            if beat:
-                age = (datetime.now(timezone.utc) - datetime.fromisoformat(beat)).total_seconds()
-                if age > HEARTBEAT_LIMIT:
-                    problems.append(f"stock engine stalled for {int(age // 60)} min")
-    except urllib.error.HTTPError as exc:
-        # 404: this version has no stock engine. 401: the page needs a login.
-        if exc.code not in (401, 404):
-            problems.append(f"stock engine status returned {exc.code}")
+        ages = engine_ages(status)
     except Exception as exc:
-        problems.append(f"stock engine status unreadable ({type(exc).__name__})")
+        return [f"stock engine status unreadable ({type(exc).__name__})"], "unknown"
+    problems = [f"stock engine stalled for {int(age // 60)} min" for age in ages if age > HEARTBEAT_LIMIT]
     bot = str(status.get("bot_status", "unknown"))
     if os.getenv("LIVE_TRADING_ENABLED", "").lower() == "true":
         bot += ", real orders allowed on this server"
