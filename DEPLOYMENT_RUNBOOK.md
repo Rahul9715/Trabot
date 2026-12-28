@@ -203,9 +203,8 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Backend URLs:
 
-- API root/docs: http://127.0.0.1:8000/docs
-- Status: http://127.0.0.1:8000/api/status
-- Audit verification: http://127.0.0.1:8000/api/audit/verify
+- Health check (no login needed): http://127.0.0.1:8000/api/health
+- The first start prints a setup code for creating the dashboard login. Every other page needs that login.
 
 Leave this terminal open.
 
@@ -221,7 +220,7 @@ Open:
 
 - Dashboard: http://127.0.0.1:5173
 
-The frontend currently hardcodes API base `http://127.0.0.1:8000` in `frontend/src/App.jsx`. The Vite dev server binds to `127.0.0.1`.
+The dashboard calls the API at its own address. In development, `frontend/vite.config.js` passes `/api` and `/ws` to `http://127.0.0.1:8000`; set `TRABOT_BACKEND` to use another address.
 
 ### 5.6 Run backend tests
 
@@ -255,7 +254,7 @@ The existing review report says frontend dependency installation/build was not c
 3. Start frontend in another PowerShell (frontend directory).
 4. Open dashboard at `http://127.0.0.1:5173`.
 5. Confirm `/api/status` reports paper mode and live orders disabled.
-6. Confirm audit endpoint: `http://127.0.0.1:8000/api/audit/verify`.
+6. Sign in, open the Audit Ledger tab and select **Verify chain**.
 7. Keep bot stopped until data, research, risk and audit checks have been inspected.
 
 ### Shutdown
@@ -343,7 +342,7 @@ The trade validator additionally requires an approved daily strategy, approved s
 2. Set its redirect URI exactly to `http://127.0.0.1:8000/api/broker/upstox/callback`.
 3. Add client ID and client secret to `backend/.env` locally.
 4. Keep `UPSTOX_MODE=sandbox`, `APP_MODE=paper`, `LIVE_TRADING_ENABLED=false`.
-5. Start backend and open `http://127.0.0.1:8000/docs`.
+5. Start the backend and dashboard and sign in, at `http://127.0.0.1:5173` (not `localhost`, or the Upstox return page will not see your session).
 6. Call `GET /api/broker/upstox/login`, open the returned authorization URL and complete broker login.
 7. The callback response currently returns the access token in its JSON body for local handling. Do not copy it into chat, screenshots or Git. Store it only in a local secret store or local ignored `.env` as `UPSTOX_ACCESS_TOKEN`, then restart backend because configuration is loaded at process start.
 8. For the current feed code, `UPSTOX_ACCESS_TOKEN` is required even though the order mode is sandbox. Sandbox token is used by the sandbox order wrapper, not by the current market feed wrapper.
@@ -440,10 +439,10 @@ An 85% win-rate target is an aspiration, not a promise or acceptance criterion. 
 
 | Symptom | Checks |
 |---|---|
-| Dashboard says backend not reachable | Confirm backend terminal is running on port 8000; open `http://127.0.0.1:8000/api/status`. |
+| Dashboard says backend not reachable | Confirm backend terminal is running on port 8000; open `http://127.0.0.1:8000/api/health`. |
 | `ModuleNotFoundError` | Activate `backend\\.venv`; rerun `pip install -r requirements.txt`. |
 | PowerShell activation blocked | Use process-scoped execution policy command in section 5.2. |
-| Frontend cannot reach API | Confirm backend URL/port and that dashboard origin is `http://127.0.0.1:5173`; current CORS config allows `http://localhost:5173`, so browser-origin mismatch between localhost and 127.0.0.1 may require aligning the CORS allowlist. |
+| Frontend cannot reach API | Confirm the backend is on port 8000, or set `TRABOT_BACKEND` before `npm run dev`. |
 | AI research returns 503 | Set `OPENAI_API_KEY` in local `backend/.env`; restart backend. |
 | Feed connect says token missing | Set `UPSTOX_ACCESS_TOKEN` locally; restart backend. |
 | Feed not fresh / not READY | Verify Upstox OAuth/token validity, instrument keys, WebSocket connectivity and latest tick timestamps. |

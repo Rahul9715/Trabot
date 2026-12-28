@@ -1,16 +1,19 @@
+import functools
 import secrets
+import time
 from datetime import datetime, timezone, date, timedelta
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import Field
 from .schemas import (Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate,
-                      ExecutionModeUpdate, SessionApprovalRequest, StrategyConfigPatch)
+                      ExecutionModeUpdate, SessionApprovalRequest, StrategyConfigPatch,
+                      StrictModel, MAX_MONEY)
 from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
-from . import llm, searxng
+from . import auth, llm, searxng
+from .security import SecurityMiddleware
 from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
@@ -23,6 +26,7 @@ import asyncio as _asyncio
 @asynccontextmanager
 async def _lifespan(app):
     from .strategy import run_strategies
+    auth.announce_setup()
     async def _loop():
         while True:
             try:
@@ -34,20 +38,28 @@ async def _lifespan(app):
     yield
     task.cancel()
 
-app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan)
+app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
 init_audit()
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
-oauth_states = set()
+oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 
-class AutonomyConfig(BaseModel):
+def one_order_at_a_time(fn):
+    """Check limits and record the result as one step."""
+    @functools.wraps(fn)
+    def locked(*args, **kwargs):
+        with state.order_lock:
+            return fn(*args, **kwargs)
+    return locked
+
+class AutonomyConfig(StrictModel):
     enabled: bool
-    max_daily_loss: float | None = Field(default=None, gt=0)
+    max_daily_loss: float | None = Field(default=None, gt=0, le=MAX_MONEY)
 
-class BotControl(BaseModel):
+class BotControl(StrictModel):
     enabled: bool
 
-class IntelligenceRefresh(BaseModel):
+class IntelligenceRefresh(StrictModel):
     extra_context: str = Field(default="", max_length=5000)
 
 def readiness():
@@ -87,6 +99,10 @@ def readiness():
     }
 
 
+# These must work even when nothing can be recorded: they stop trading or manage the login.
+_WORKS_WITHOUT_AUDIT = {("POST", "/api/bot"), ("POST", "/api/kill-switch"), ("POST", "/api/stocks/halt"),
+                        ("DELETE", "/api/approval/session")}
+
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
                    "/api/strategy/config", "/api/approval"}
@@ -96,13 +112,15 @@ async def audit_api_requests(request, call_next):
     method = request.method
     is_write = method in ("POST", "PUT", "PATCH", "DELETE")
     is_trade_path = path.startswith("/api/orders/")
-    should_audit = path.startswith("/api/") and not path.startswith("/api/audit/") and (is_write or path not in _AUDIT_SKIP_GET)
+    # Logins write their own events, limited in number, so guessing cannot flood the ledger.
+    needs_audit = is_write and (method, path) not in _WORKS_WITHOUT_AUDIT
+    should_audit = path.startswith("/api/") and not path.startswith(("/api/audit/", "/api/auth/")) and (is_write or path not in _AUDIT_SKIP_GET)
     result = {}
     if should_audit:
         try:
             result = record_event("API_REQUEST", {"method": method, "path": path}, actor="api")
         except Exception:
-            if is_trade_path:
+            if needs_audit:
                 return JSONResponse(status_code=503, content={"detail": "Audit ledger unavailable; trading actions are fail-closed."})
     response = await call_next(request)
     if should_audit:
@@ -112,6 +130,11 @@ async def audit_api_requests(request, call_next):
             if is_trade_path:
                 return JSONResponse(status_code=503, content={"detail": "Audit ledger unavailable; trading actions are fail-closed."})
     return response
+
+@app.get("/api/health")
+def health():
+    """Open without a login, for uptime checks. Keep account and trading details out of it."""
+    return {"status": "ok", "mode": "paper", "bot_status": state.bot_status}
 
 @app.get("/api/status")
 def status():
@@ -142,11 +165,12 @@ def status():
 def bot_control(c: BotControl):
     state.reset_daily_counters_if_needed()
     if not c.enabled:
+        # Stop first, then record: a broken ledger must not leave anything running.
         state.bot_enabled = False
-        record_event("BOT_STOPPED", {"autonomy_revoked": True})
         state.bot_status = "STOPPED"
         state.autonomous_mode = False
         state.kill_switch = True
+        record_event("BOT_STOPPED", {"autonomy_revoked": True})
         return {"bot_enabled": False, "status": "STOPPED", "autonomous_mode": False}
     record_event("BOT_STARTED", {"mode": "paper"})
     state.bot_enabled = True
@@ -204,8 +228,9 @@ def set_bot_mode(m: BotModeUpdate):
     return {"operating_mode": "SEMI", "autonomous_mode": False}
 
 @app.post("/api/execution-mode")
-def set_execution_mode(m: ExecutionModeUpdate):
+def set_execution_mode(m: ExecutionModeUpdate, request: Request):
     if m.mode == "LIVE_SELECTED":
+        auth.require_recent_mfa(request)
         state.execution_mode = "LIVE_SELECTED"
         record_event("EXECUTION_MODE_SET", {"mode": "LIVE_SELECTED", "note": "Live orders remain HTTP 501"})
         return {"execution_mode": "LIVE_SELECTED", "note": "Live order endpoint remains HTTP 501 in this development build."}
@@ -274,7 +299,8 @@ def latest_intelligence():
 def connect_market(payload: dict):
     try:
         keys = payload.get("instrument_keys", [])
-        if not keys or len(keys) > 100:
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 100
+                or not all(isinstance(k, str) and 0 < len(k) <= 100 for k in keys)):
             raise ValueError("Supply 1–100 valid Upstox instrument keys.")
         feed.start(keys)
         record_event("MARKET_FEED_CONNECT_REQUESTED", {"instrument_keys": keys})
@@ -333,7 +359,7 @@ def research_health():
         sx = {"ok": False, "error": str(e)}
     return {"searxng": sx, "llm_provider": llm.provider(), "llm_model": llm.model_name()}
 
-class OptionsRequest(BaseModel):
+class OptionsRequest(StrictModel):
     underlying: str = "NIFTY"
     expiry: str | None = None            # YYYY-MM-DD; default = nearest expiry >= 2 days out
     view: str = "auto"                   # auto | bullish | bearish | neutral | volatile
@@ -382,8 +408,8 @@ async def options_analyze(req: OptionsRequest):
                  "top": [{"strategy": r["strategy"], "ev": r["ev"], "max_loss": r["max_loss"]} for r in res["results"][:3]]})
     return res
 
-class BacktestRequest(BaseModel):
-    symbols: list[str] = ["RELIANCE", "HDFCBANK", "INFY"]   # NSE_EQ symbols; instrument keys looked up by caller if needed
+class BacktestRequest(StrictModel):
+    symbols: list[str] = Field(default=["RELIANCE", "HDFCBANK", "INFY"], max_length=50)   # NSE_EQ symbols; instrument keys looked up by caller if needed
     instrument_keys: dict[str, str] = {}                     # optional symbol -> "NSE_EQ|INE..." key
     from_date: str | None = None
     to_date: str | None = None
@@ -413,6 +439,8 @@ async def backtest_run(req: BacktestRequest):
         try:
             for sym in req.symbols:
                 data[sym] = await historical_candles(req.instrument_keys[sym], req.interval, from_d, to_d)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except Exception as e:
             raise HTTPException(503, f"Historical data unavailable: {e}")
     if not any(data.values()):
@@ -422,6 +450,7 @@ async def backtest_run(req: BacktestRequest):
     return res
 
 @app.post("/api/orders/paper")
+@one_order_at_a_time
 def paper_order(s: Signal):
     state.reset_daily_counters_if_needed()
     if not state.bot_enabled:
@@ -465,6 +494,7 @@ def orders():
 
 
 @app.patch("/api/orders/{signal_id}")
+@one_order_at_a_time
 def update_paper_trade(signal_id: str, u: TradeUpdate):
     order = next((o for o in state.orders if o.get("signal_id") == signal_id), None)
     if not order:
@@ -542,8 +572,8 @@ def create_session_approval(req: SessionApprovalRequest):
         "max_trades": req.max_trades,
         "expires_at": expires_at,
     }
-    state.approval = approval
     record_event("SESSION_APPROVAL_CREATED", approval)
+    state.approval = approval
     return {"active": True, "approval": approval}
 
 @app.delete("/api/approval/session")
@@ -624,7 +654,9 @@ def export_candidates():
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     w.writeheader()
-    w.writerows(rows)
+    # A leading quote stops Excel and Sheets from running a cell as a formula.
+    w.writerows({k: "'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" and v else v
+                 for k, v in row.items()} for row in rows)
     buf.seek(0)
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition":"attachment; filename=candidates.csv"})
@@ -667,20 +699,22 @@ def audit_verify():
     return verify_chain()
 
 @app.get("/api/broker/upstox/login")
-def upstox_login():
+def upstox_login(request: Request):
     state_value=secrets.token_urlsafe(24)
-    oauth_states.add(state_value)
+    for old in [k for k, (expiry, _) in oauth_states.items() if expiry < time.time()]:
+        oauth_states.pop(old, None)
+    oauth_states[state_value]=(time.time()+600, request.state.session["token_hash"])
     try:
         return {"authorization_url":upstox.login_url(state_value),"state":state_value}
     except Exception as e:
         raise HTTPException(400,str(e))
 
 @app.get("/api/broker/upstox/callback")
-async def upstox_callback(code: str, state_value: str = None, state: str = None):
+async def upstox_callback(request: Request, code: str, state_value: str = None, state: str = None):
     received_state = state or state_value
-    if received_state not in oauth_states:
+    expiry, owner = oauth_states.pop(received_state, (0, None))
+    if expiry < time.time() or owner != request.state.session["token_hash"]:
         raise HTTPException(400,"Invalid or expired OAuth state.")
-    oauth_states.discard(received_state)
     try:
         result=await upstox.exchange_code(code)
         return {"message":"OAuth exchange successful. Store token locally in a secret store; do not share it in chat.",
@@ -694,28 +728,38 @@ async def upstox_sandbox_order(s: Signal):
         raise HTTPException(403,"Bot is OFF or kill switch is active.")
     if UPSTOX_MODE != "sandbox":
         raise HTTPException(403,"Set UPSTOX_MODE=sandbox.")
+    reserved=None
     try:
-        risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),
-                      state.cfg_max_open_positions,state.cfg_entry_tolerance_pct,state.cfg_stale_tick_seconds)
-        if any(o.get("signal_id")==s.signal_id for o in state.orders):
-            raise ValueError("Duplicate signal_id.")
         import hashlib
+        with state.order_lock:
+            risk=validate(s,state.approval,state.ticks,state.orders,current_daily_pnl(state),
+                          state.cfg_max_open_positions,state.cfg_entry_tolerance_pct,state.cfg_stale_tick_seconds)
+            if any(o.get("signal_id")==s.signal_id for o in state.orders):
+                raise ValueError("Duplicate signal_id.")
+            # Count the order before waiting for the broker, so parallel requests see it.
+            reserved={**s.model_dump(),"status":"SENDING_TO_UPSTOX_SANDBOX","mode":"UPSTOX_SANDBOX","risk":risk,
+                      "created_at":datetime.now(timezone.utc).isoformat()}
+            state.orders.append(reserved)
         record_event("BROKER_ORDER_INTENT", {"signal": s.model_dump(), "risk": risk, "broker": "UPSTOX_SANDBOX"}, entity_id=s.signal_id)
         result=await upstox.place_order({"quantity":s.quantity,"product":s.product,
             "limit_price":s.entry,"order_type":"LIMIT","side":s.side,
             "instrument_token":s.instrument_token,"tag":hashlib.sha256(s.signal_id.encode()).hexdigest()[:16]},sandbox=True)
-        record={**s.model_dump(),"status":"SUBMITTED_TO_UPSTOX_SANDBOX","mode":"UPSTOX_SANDBOX",
-                "risk":risk,"broker_response":result,"created_at":datetime.now(timezone.utc).isoformat()}
-        state.orders.append(record)
-        record_event("BROKER_ORDER_ACKNOWLEDGED", {"record": record}, entity_id=s.signal_id)
+        reserved.update(status="SUBMITTED_TO_UPSTOX_SANDBOX", broker_response=result)
+        record_event("BROKER_ORDER_ACKNOWLEDGED", {"record": reserved}, entity_id=s.signal_id)
         return {"accepted":True,"mode":"UPSTOX_SANDBOX","risk_rupees":risk,"broker_response":result}
     except Exception as e:
+        if reserved and "broker_response" not in reserved:
+            state.orders.remove(reserved)
         try: record_event("BROKER_ORDER_FAILED", {"signal": s.model_dump(), "reason": str(e)}, entity_id=s.signal_id)
         except Exception: pass
         raise HTTPException(400,str(e))
 
 @app.post("/api/orders/live")
-async def live_order(s: Signal, ack: str):
-    if not LIVE_TRADING_ENABLED or LIVE_TRADING_ACK != ack or UPSTOX_MODE != "live":
+async def live_order(s: Signal):
+    if not LIVE_TRADING_ENABLED or not LIVE_TRADING_ACK or UPSTOX_MODE != "live":
         raise HTTPException(403,"Live execution disabled. Complete broker onboarding, compliance and explicit local activation.")
     raise HTTPException(501,"Live order execution remains deliberately unimplemented in this development build.")
+
+app.include_router(auth.router)
+# Added last so it runs first: nothing above is reached without a session.
+app.add_middleware(SecurityMiddleware)
