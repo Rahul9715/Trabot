@@ -14,6 +14,10 @@
 - Added a portfolio backtest that runs the same rules. Neither strategy showed a reliable edge; see `docs/STOCKS_DESK.md`.
 - The emergency kill switch also halts the stock desk. Live orders remain HTTP 501.
 
+## Unreleased: trade alerts by email
+- The server can email you while a trade needs attention, through a second Healthchecks.io check (`HEALTHCHECK_TRADES_URL`).
+- VWAP now uses the shares traded between two prices. The volume was read from the wrong place, so it was a plain average.
+
 ## 2.0.0 — Development milestone
 - Added SQLite append-only audit ledger with SHA-256 hash chaining and integrity verification endpoint.
 - Added audit records for candidate creation/decisions, AI research, bot controls, paper orders and paper trade closure/modification.

@@ -54,15 +54,20 @@ class RuntimeState:
         self.max_tick_history: int = 500
         # Tick history for indicators (capped at max_tick_history per instrument)
         self.tick_history: dict = {}
+        self.volume_today: dict = {}   # shares traded so far today, per instrument
 
     def tick(self, instrument_key: str, data: dict):
         self.ticks[instrument_key] = data
         self.last_feed_at = datetime.now(timezone.utc).isoformat()
         hist = self.tick_history.setdefault(instrument_key, [])
+        total = int((data.get("raw") or {}).get("fullFeed", {}).get("marketFF", {}).get("vtt") or 0)
+        before = self.volume_today.get(instrument_key, total)   # the first message says nothing about new trades
+        if total:   # indices have no volume
+            self.volume_today[instrument_key] = total
         hist.append({
             "ltp": data["ltp"],
             "ts": data["received_at"],
-            "volume": data.get("raw", {}).get("marketOHLC", {}).get("ohlc", [{}])[0].get("volume", 0),
+            "volume": max(0, total - before),   # traded since the previous message
         })
         cap = self.max_tick_history
         if len(hist) > cap:

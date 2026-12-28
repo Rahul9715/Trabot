@@ -34,7 +34,7 @@ ask_and_set() {
   local key="$1" file="$ENV_FILE" value
   [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "Setting names look like NVIDIA_API_KEY."
   case "$key" in
-    HEALTHCHECK_URL|BACKUP_UPLOAD_URL) file="$OPS_FILE" ;;
+    HEALTHCHECK_URL|HEALTHCHECK_TRADES_URL|BACKUP_UPLOAD_URL) file="$OPS_FILE" ;;
     APP_MODE|LIVE_TRADING_*|AUDIT_DB_PATH|STOCKS_DB_PATH) die "$key is fixed on the server." ;;
   esac
   read -rsp "Value for $key (hidden): " value; echo

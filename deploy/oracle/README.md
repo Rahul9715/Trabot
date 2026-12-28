@@ -72,6 +72,8 @@ Keep your Tailscale network to yourself. Never open ports 80, 443, 8000 or 8088 
 
 The server reports in every 5 minutes. You get an email if it reports a problem or goes silent, which covers Oracle removing the server.
 
+**Get an email when a trade needs you.** Add a second check called "Trabot trades", with the same period and grace time, and save its ping URL with `sudo trabot set HEALTHCHECK_TRADES_URL`. It fails while, for example, a stop can't sell because the Upstox login has ended, or Trabot has halted trading itself. The email says only how many problems are open, never which shares. Set this up before you turn on real orders. Healthchecks.io emails when a check changes, not every five minutes.
+
 ## 5. Store backups away from the server
 
 Backups run at 3:15 AM and 4:15 PM IST and stay on the server for 14 days. To keep copies if the server is lost:
