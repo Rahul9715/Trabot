@@ -15,6 +15,7 @@ This repository is a development prototype (v2.0 baseline), not a production tra
 ## Engineering workflow
 - Read `README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, and `REVIEW_REPORT.md` before making material changes.
 - Run backend tests with `cd backend && python -m pytest -q tests` and compile with `python -m compileall -q app`.
+- Run `pip install -r requirements-dev.txt` first to include the checks against independent libraries. Without it those tests are skipped.
 - For frontend changes run `npm install` (or `npm ci` only after a lockfile exists) and `npm run build`.
 - Add tests for risk, order lifecycle, audit integrity, state recovery, and failure handling.
 - Keep `.env.example` non-secret and synchronised with config parsing. Local runtime config belongs in ignored `.env`.

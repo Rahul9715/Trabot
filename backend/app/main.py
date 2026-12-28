@@ -93,7 +93,7 @@ def readiness():
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
-                   "/api/strategy/config", "/api/approval", "/api/stocks/overview"}
+                   "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path

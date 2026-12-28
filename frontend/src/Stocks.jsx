@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useState} from 'react';
+import {StockScore} from './StockScore.jsx';
 
 const money=(n,cur)=>n==null?'—':(cur==='USD'?'$':'₹')+Math.abs(Number(n)).toLocaleString(cur==='USD'?'en-US':'en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const signed=(n,cur)=>n==null?'—':(n<0?'−':'+')+money(n,cur);
@@ -95,6 +96,8 @@ export function StocksTab({call}){
       {past.length>0&&<details className="sources"><summary>Earlier suggestions ({past.length})</summary><ul className="small">{past.map(o=>
         <li key={o.id}>{o.session_day} {o.symbol}: {STATUS[o.status]}{o.note?`. ${o.note}`:''}</li>)}</ul></details>}
     </section>
+
+    <StockScore call={call}/>
 
     <SettingsPanel d={d} act={act} busy={busy}/>
   </>;

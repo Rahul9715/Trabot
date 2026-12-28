@@ -84,6 +84,21 @@ No result is statistically significant (every t-statistic is between −1.4 and 
 
 Run it on your own data: `cd backend && python -m app.stocks.backtest IN <folder-of-SYMBOL.csv> --strategy MOMENTUM --from 2018-01-01`
 
+## Is it beating buy-and-hold?
+
+The Stocks tab compares each market's paper results with holding an equal amount in every watchlist stock. Holding is shown before costs and dividends. Scoring starts with the first scan, and each session is added after its scan.
+
+| Result | Meaning |
+|---|---|
+| Too early to tell | Fewer than 126 sessions or 30 closed trades |
+| Behind holding | Returned the same as holding or less |
+| Could be luck | Ahead of holding, but lost money or has under 95% confidence |
+| Ahead of holding | Made money, beat holding, and has at least 95% confidence |
+
+Confidence is the probabilistic Sharpe ratio of the daily difference from holding, checked against [QuantStats](https://github.com/ranaroussi/quantstats). It assumes days are independent, and trying many strategies until one passes makes it meaningless. A real but modest edge can take years to reach 95%. The score is information only: it doesn't switch anything on or off.
+
+In the India backtests above, confidence was 1% to 2% for Momentum and 0.1% to 1.2% for Breakout, so all four runs would show **Behind holding**. That comparison averages daily watchlist returns, so its holding figures differ from the table's.
+
 ## Rules and costs checked on 2026-12-28
 
 - Indian residents can hold US stocks under the Liberalised Remittance Scheme, up to $250,000 a year. [Shorting and margin aren't permitted](https://interactivebrokers.co.uk/en/trading/india-faqs.php), so the desk is long only and uses settled cash.

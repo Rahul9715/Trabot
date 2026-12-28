@@ -13,6 +13,7 @@ from .data import AlpacaUS, FrankfurterFx, UpstoxIndia
 from .engine import Desk, DeskError
 from .markets import MARKETS, CalendarError
 from .runner import Runner
+from .score import score
 from .store import Store
 from .strategies import STRATEGIES
 
@@ -92,6 +93,11 @@ def overview():
             "trades": s.all("SELECT * FROM trades ORDER BY id DESC LIMIT 50"),
             "alerts": s.all("SELECT * FROM alerts ORDER BY level, since"),
             "server_time": datetime.now().astimezone().isoformat()}
+
+
+@router.get("/score")
+def scores():
+    return {"markets": [score(desk().store, c) for c in MARKETS]}
 
 
 class Switch(BaseModel):
