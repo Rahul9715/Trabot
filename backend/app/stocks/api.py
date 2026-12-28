@@ -59,7 +59,7 @@ def live_desk() -> LiveDesk:
     with _init:
         if _live is None:
             paper = desk()
-            _live = LiveDesk(Store(config.STOCKS_LIVE_DB_PATH, LIVE_SCHEMA), paper.data, paper.fx,
+            _live = LiveDesk(Store(config.STOCKS_LIVE_DB_PATH, LIVE_SCHEMA), paper,
                              UpstoxBroker(BrokerSession(config.UPSTOX_SESSION_PATH)), config.LIVE_TRADING_ENABLED,
                              config.LIVE_MAX_ORDER_INR, config.LIVE_MAX_BUYS_PER_DAY)
         return _live
@@ -70,8 +70,8 @@ def _book(book: Book | None) -> Desk:
     return live if book == "LIVE" or (book is None and live.active) else desk()
 
 
-def live_active() -> bool:
-    return live_desk().active
+def live_markets() -> list[str]:
+    return [code for code in MARKETS if live_desk().live_in(code)]
 
 
 def save_broker_login(token: str) -> None:
@@ -146,7 +146,8 @@ def _live_view(d: LiveDesk) -> dict:
     s = d.store
     return {"active": d.active, "allowed": d.allowed, "blockers": d.blockers(), "halted": d.halted,
             "login_until": d.broker.session.expires,
-            "positions": s.one("SELECT COUNT(*) n FROM positions")["n"],
+            "markets": {c: {"active": d.live_in(c), "used": bool(s.get(f"limits:{c}")), "positions": s.one(
+                "SELECT COUNT(*) n FROM positions WHERE market=?", c)["n"]} for c in MARKETS},
             "max_order_inr": d.max_order_inr, "max_buys_per_day": d.max_buys_per_day,
             "alerts": s.one("SELECT COUNT(*) n FROM alerts WHERE level='ERROR'")["n"],
             "broker_orders": s.all(
@@ -192,7 +193,8 @@ class Outcome(BaseModel):
     price: float = Field(default=0, ge=0, allow_inf_nan=False)
 
 
-class Confirm(BaseModel):
+class GoLive(BaseModel):
+    market: Literal["IN", "US"]
     confirm: str
 
 
@@ -201,8 +203,6 @@ def switch(body: Switch, book: Book | None = None):
     d = _book(book)
     if body.on and d.book == "LIVE":
         raise HTTPException(403, "Use the real-money switch.")
-    if body.on and live_desk().active:
-        raise HTTPException(409, "Switch back to paper first.")
     _do(lambda: d.switch(body.on))
     return {"on": d.is_on}
 
@@ -247,18 +247,18 @@ def resolve_split(market: str, symbol: str, body: Split):
 # ── real money ──────────────────────────────────────────────────────────────
 
 @router.post("/live/off")
-def live_off():
-    """Back to paper. Stops new real trades; open real positions keep their stops."""
-    live_desk().go_paper()
-    return {"active": False}
+def live_off(market: Literal["IN", "US"] | None = None):
+    """Back to paper in one market, or in both. Open real positions keep their stops."""
+    live_desk().go_paper(market)
+    return {"live_markets": live_markets()}
 
 
 @router.post("/live/on", dependencies=[Depends(require_recent_mfa)])
-def live_on(body: Confirm):
+def live_on(body: GoLive):
     if body.confirm != "REAL MONEY":
         raise HTTPException(422, "Type REAL MONEY to confirm.")
-    _do(lambda: live_desk().go_live(desk()))
-    return {"active": True}
+    _do(lambda: live_desk().go_live(body.market))
+    return {"live_markets": live_markets()}
 
 
 @router.post("/live/switch-on", dependencies=[Depends(require_recent_mfa)])

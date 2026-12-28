@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased: real orders for the stock desk
-- The Stocks tab can switch between paper and real money. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
+- The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
 - Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
 - The Upstox login page no longer shows the access token. It is saved in a private file on the server.
 - Removed the old "Real money" pop-up, which only changed a label. The header now shows the stock desk's real state.

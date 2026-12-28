@@ -1,4 +1,4 @@
-"""Real-money desk. Same signals, limits and halt as the paper desk, but orders go to Upstox.
+"""Real-money desk. Each market switches between paper and real on its own. Same signals, limits and halt as the paper desk, but orders go to Upstox.
 
 It keeps its own database, so paper and real trades never mix. How an order is kept safe:
   1. It is written to broker_orders before it is sent. The database allows one open order per stock.
@@ -45,30 +45,42 @@ HOLDINGS_LAG = timedelta(minutes=15)   # a new purchase may not show in holdings
 class LiveDesk(Desk):
     book = "LIVE"
 
-    def __init__(self, store: Store, data: dict, fx, broker: UpstoxBroker, allowed: bool,
+    def __init__(self, store: Store, paper: Desk, broker: UpstoxBroker, allowed: bool,
                  max_order_inr: float, max_buys_per_day: int, **kwargs):
-        self.broker, self.allowed = broker, allowed
+        self.paper, self.broker, self.allowed = paper, broker, allowed
         self.max_order_inr, self.max_buys_per_day = max_order_inr, max_buys_per_day
-        super().__init__(store, data, fx, **kwargs)
+        super().__init__(store, paper.data, paper.fx, **kwargs)
+        paper.traded_elsewhere = self.live_in
 
-    # ── the paper/real switch ───────────────────────────────────────────────
+    # ── the paper/real switches, one for each market ─────────────────────────
+    def live_in(self, code: str) -> bool:
+        return self.allowed and bool(self.store.get(f"active:{code}", False))
+
     @property
     def active(self) -> bool:
-        return self.allowed and bool(self.store.get("active", False))
+        """Real money is on in at least one market."""
+        return any(self.live_in(code) for code in MARKETS)
 
     @property
     def is_on(self) -> bool:
         return self.active and bool(self.store.get("on", False))
 
+    def enters(self, code: str) -> bool:
+        return self.live_in(code) and super().enters(code)
+
     def switch(self, on: bool) -> None:
         if on and not self.active:
-            raise DeskError("Switch to real money first.")
+            raise DeskError("Switch a market to real money first.")
         super().switch(on)
         if not on:
             self._cancel_buys()
 
+    def _fund(self, code: str, target_inr: float) -> None:
+        if self.store.get(f"limits:{code}"):  # a market that was never real holds no money here
+            super()._fund(code, target_inr)
+
     def blockers(self) -> list[str]:
-        """What still stops the switch to real money, without asking Upstox."""
+        """What still stops a switch to real money in any market, without asking Upstox."""
         out = []
         if not self.allowed:
             out.append("LIVE_TRADING_ENABLED is off on this server. Follow docs/LIVE_TRADING.md. On the Oracle server, run: sudo trabot live on")
@@ -76,47 +88,64 @@ class LiveDesk(Desk):
             out.append("Log in to Upstox.")
         if self.halted:
             out.append(f"Clear the real-money halt: {self.halted}")
+        if self.active and not self.store.get("on", False):
+            out.append("The real-money desk is turned off. Turn it on, so that this doesn't also restart your other market.")
         return out
 
-    def go_live(self, paper: Desk) -> None:
+    def go_live(self, code: str) -> None:
+        """Move one market to real money. The other market stays as it is."""
+        if self.live_in(code):
+            raise DeskError(f"{MARKETS[code].name} already uses real money.")
         problems = self.blockers()
+        if missing := self.data[code].configured():
+            problems.append(missing)
         if problems:
             raise DeskError(" ".join(problems))
-        first_time = self.store.get("settings") is None
-        limits = (paper if first_time else self).settings
-        for code in MARKETS:
-            missing = self.data[code].configured()
-            if limits.market(code).enabled and missing:
-                raise DeskError(missing)
-            if limits.market(code).enabled:
-                try:
-                    self.broker.funds(code)  # proves that the login works and the segment is active
-                except DataError as e:
-                    raise DeskError(f"{MARKETS[code].name} isn't ready: {e} Fix this, or turn off "
-                                    f"new trades for that market first.") from e
-        paper.switch(False)
+        try:
+            self.broker.funds(code)  # proves that the login works and the segment is active
+        except DataError as e:
+            raise DeskError(f"{MARKETS[code].name} isn't ready: {e}") from e
         with self.lock, self.store.tx():
-            if first_time:  # start from the paper limits, but always in approval mode
-                self.update_settings({**limits.model_dump(), "mode": "SEMI"})
-            self.store.put("active", True)
-            self.switch(True)
+            limits = self.paper.settings
+            changes: dict = {"mode": "SEMI"}  # always start in approval mode
+            if self.store.get("settings") is None:
+                changes.update(limits.model_dump(exclude={"mode", *MARKETS}))
+            if not self.store.get(f"limits:{code}"):  # the first time, start from this market's paper limits
+                changes[code] = limits.market(code).model_dump()
+                self.store.put(f"limits:{code}", True)
+            changes[code] = {**changes.get(code, {}), "enabled": True}
+            self.update_settings(changes)
+            self._event("STOCKS_REAL_MONEY_ON", {"market": code}, actor="user")
+            already_on = self.is_on
+            self.store.put(f"active:{code}", True)
+            if already_on:
+                self._rescan(code)
+            else:
+                self.switch(True)
+        self.paper._cancel_open(f"{MARKETS[code].name} switched to real money", code)
 
-    def go_paper(self) -> None:
-        """Stop new real trades. Real positions stay, and their stops keep running."""
-        self.store.put("active", False)
+    def go_paper(self, code: str | None = None) -> None:
+        """Stop new real trades in one market, or in both. Real positions stay, and their stops keep running."""
+        codes = [code] if code else list(MARKETS)
         with self.store.tx():
-            self.store.put("on", False)
-            self._cancel_open("Switched to paper")
-        self._cancel_buys()
-        self._event_or_alert("IN", "STOCKS_BACK_TO_PAPER", {}, actor="user")
+            for c in codes:
+                self.store.put(f"active:{c}", False)
+                self._cancel_open("Switched to paper", c)
+            if not self.active:
+                self.store.put("on", False)
+        for c in codes:
+            self._cancel_buys(c)
+            self.paper._rescan(c)  # paper trading takes over again if the paper desk is on
+            self._event_or_alert(c, "STOCKS_BACK_TO_PAPER", {"market": c}, actor="user")
 
     def halt(self, reason: str) -> None:
         super().halt(reason)
         self._cancel_buys()
 
-    def _cancel_buys(self) -> None:
+    def _cancel_buys(self, code: str | None = None) -> None:
         """Ask Upstox to cancel working buys now. If this fails, the next cycle repeats it."""
-        for row in self.store.all("SELECT * FROM broker_orders WHERE side='BUY' AND status='WORKING'"):
+        for row in self.store.all("SELECT * FROM broker_orders WHERE side='BUY' AND status='WORKING' "
+                                  "AND market=COALESCE(?,market)", code):
             self._try_cancel(row)
 
     def _try_cancel(self, row: dict) -> None:
@@ -135,7 +164,7 @@ class LiveDesk(Desk):
             self.store.put(f"heartbeat:{code}", self.clock().isoformat())  # also when there is nothing to do
             held = self.store.all("SELECT symbol FROM positions WHERE market=?", code)
             busy = held or self.open_orders(code)
-            if not self.active and not busy:
+            if not self.live_in(code) and not busy:
                 for alert in ("gate", "login"):
                     self.store.clear(code, alert)
                 return
@@ -203,7 +232,7 @@ class LiveDesk(Desk):
         return None
 
     def _entries_stopped(self, row: dict) -> bool:
-        return bool(not self.is_on or self.halted or self.store.get(f"lock:{row['market']}") == row["session_day"])
+        return not self.enters(row["market"]) or self.store.get(f"lock:{row['market']}") == row["session_day"]
 
     def _stuck(self, row: dict) -> None:
         self.store.alert(row["market"], f"stuck:{row['id']}",
@@ -363,7 +392,7 @@ class LiveDesk(Desk):
         now = self.clock().isoformat()
         try:
             with self.store.tx() as c:
-                if order and (not self.is_on or self.halted or c.execute(
+                if order and (not self.enters(code) or c.execute(
                         "UPDATE orders SET status='SENT', qty=?, note='', updated_at=? WHERE id=? AND "
                         "status='APPROVED'", (qty, now, order["id"])).rowcount != 1):
                     return
