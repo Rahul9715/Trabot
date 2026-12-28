@@ -21,6 +21,11 @@
 - Removed the old "Real money" pop-up, which only changed a label. The header now shows the stock desk's real state.
 - Limits reject Infinity and NaN.
 
+## Unreleased: stop-loss controls
+- The Dashboard has a maximum stop-loss (20% of the money used in a trade by default) and a button to turn stop-losses off for a session. Real money has its own, and turning it off needs an authenticator code.
+- The Dashboard's intraday paper trades now close at their stop. Before, the stop was only recorded.
+- The kill switch can be released before the agent is started. This doesn't start the agent.
+
 ## Unreleased: stock desk for India and the US
 - Added a paper desk for NSE and US stocks (`backend/app/stocks/`, Stocks tab, `/api/stocks`): daily momentum and breakout signals, approval or automatic mode, trailing stops, and per-market limits.
 - Orders, fills, cash and positions survive a restart and are checked against the fill history on start.

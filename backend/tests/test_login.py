@@ -235,7 +235,8 @@ def test_login_works_and_trading_stops_without_the_audit_ledger(clock, monkeypat
 
 
 def test_selling_and_stopping_never_wait_for_the_audit_ledger():
-    for path in ("/api/kill-switch", "/api/stocks/halt", "/api/stocks/live/off", "/api/stocks/positions/IN/SBIN/close"):
+    for path in ("/api/kill-switch", "/api/stocks/halt", "/api/stocks/live/off", "/api/stocks/stops",
+                 "/api/stocks/positions/IN/SBIN/close"):
         assert main.works_without_audit("POST", path)
     for path in ("/api/orders/paper", "/api/stocks/live/on", "/api/stocks/positions/IN/SBIN/split", "/api/config"):
         assert not main.works_without_audit("POST", path)

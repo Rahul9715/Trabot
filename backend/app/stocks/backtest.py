@@ -52,6 +52,7 @@ def load(path: str) -> dict[str, list[Bar]]:
 
 def run(market_code: str, data: dict[str, list[Bar]], strategy: Strategy, capital: float,
         risk: float, max_positions: int, max_cost_to_risk: float = 0.25, slippage_bps: float = 5.0,
+        max_stop_loss_pct: float = 20,
         start: date | None = None, end: date | None = None) -> dict:
     market = MARKETS[market_code]
     window = strategy.warmup + 20
@@ -97,14 +98,15 @@ def run(market_code: str, data: dict[str, list[Bar]], strategy: Strategy, capita
             if price > e.limit:
                 blocked["opened above limit"] += 1
                 continue
-            size = size_position(market, price, e.stop_distance, risk, cash, equity / max_positions,
+            distance = min(e.stop_distance, price * max_stop_loss_pct / 100)
+            size = size_position(market, price, distance, risk, cash, equity / max_positions,
                                  max_cost_to_risk, slippage_bps)
             if size.reason:
                 blocked["cost gate" if size.cost else "too small"] += 1
                 continue
             fee = order_charges(market_code, "BUY", price, size.qty)
             cash -= price * size.qty + fee
-            held[sym] = {"qty": size.qty, "entry": price, "fee": fee, "stop": price - e.stop_distance,
+            held[sym] = {"qty": size.qty, "entry": price, "fee": fee, "stop": price - distance,
                          "high": price, "day": day, "exit": None, "mark": price}
         # 2. During the day: stops.
         for sym in list(held):

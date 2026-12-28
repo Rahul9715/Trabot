@@ -25,6 +25,7 @@ Then open **Stocks**, choose **Real money** next to India or the United States a
 | To real money | Affects that market only. Copies its paper limits the first time, puts the real-money desk in approval mode, and stops new paper trades in that market |
 | Back to paper | Cancels unfilled real buys in that market and stops new ones. **Real positions stay open and keep their stops** |
 | Halt or kill switch | Cancels unfilled real buys and stops new ones in **both** markets. Stops keep running |
+| Stop-loss off (Dashboard) | Real positions have **no stop-loss** until 8 AM India time or until you turn it on. Needs a fresh authenticator code. Turning it on doesn't |
 
 Approval or automatic mode, the fall-from-peak halt and the server ceilings are shared by both real markets. Capital, risk per trade, daily loss limit and watchlist are set for each.
 
@@ -42,7 +43,7 @@ Paper and real trades have separate databases, so a paper position can never cau
 | A bug asks for too much | Server ceilings of ₹30,000 per buy and 5 buys in 24 hours, which the dashboard can't change |
 | You sold shares yourself | Share counts are compared with Upstox before each order. If Upstox holds fewer, nothing is sent, the desk halts and you can record the sale |
 | Order rolls into the next day | Nothing is sent in the last two minutes of a session |
-| Someone reaches the dashboard | Turning on real money, changing its limits, clearing its halt and correcting its records need a fresh authenticator code. Stopping never does |
+| Someone reaches the dashboard | Turning on real money, changing its limits, turning off its stop-losses, clearing its halt and correcting its records need a fresh authenticator code. Stopping never does |
 | Broker token leaks | It is stored in a file only the server user can read, is left out of the databases and backups, and is never returned by a route |
 
 ## Limits to know about

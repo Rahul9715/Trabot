@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useMemo} from 'react';
 import {call} from './api.js';
+import {StopLossPanel} from './StopLoss.jsx';
 import {OptionsTab,Sources} from './Options.jsx';
 import {BacktestTab} from './Backtest.jsx';
 import {StocksTab} from './Stocks.jsx';
@@ -338,6 +339,8 @@ export default function App(){
         </div>
       </section>
 
+      <StopLossPanel books={status.stop_losses} call={call} refresh={refresh} setError={setError} setNotice={setNotice}/>
+
       {/* Market feed + Safety */}
       <section className="grid">
         <div className="panel">
@@ -352,12 +355,13 @@ export default function App(){
           <div className="panel-title"><ShieldCheck/> Safety &amp; provider
             <div className="actions">
               <button className="danger" onClick={kill}><Power size={14}/> Kill switch</button>
-              <button className="secondary" onClick={releaseKillSwitch} disabled={!status.kill_switch||!status.bot_enabled}>Release</button>
+              <button className="secondary" onClick={releaseKillSwitch} disabled={!status.kill_switch}>Release</button>
             </div>
           </div>
           <div className="kv"><span>Execution mode</span><b>{(status.execution_mode||'PAPER').replace('_',' ')}</b></div>
           <div className="kv"><span>Live orders</span><b className="red">Unavailable — HTTP 501</b></div>
           <div className="kv"><span>Kill switch</span><b className={status.kill_switch?'red':''}>{status.kill_switch?'ACTIVE':'Released'}</b></div>
+          <p className="muted small">The kill switch is on after every restart and at the start of each day. Start agent releases it, or press Release. If the Stocks desk was halted, clear that in the Stocks tab.</p>
           <div className="kv"><span>Operating mode</span><b>{status.operating_mode||'SEMI'}</b></div>
           <div className="kv"><span>Strategy engine</span><b className={status.strategy_enabled?'':'amber'}>{status.strategy_enabled?`${status.strategy_name} running`:'Disabled'}</b></div>
           <div className="kv"><span>Session approval</span><b className={status.approval_active?'':'amber'}>{status.approval_active?`Active · expires ${status.approval_expires?.slice(0,19).replace('T',' ')}Z`:'None — orders blocked'}</b></div>
@@ -560,7 +564,7 @@ export default function App(){
           return <tr key={o.signal_id||i}>
             <td>{o.signal_id}</td><td>{o.symbol}</td><td><span className={o.side==='BUY'?'green-text':'red'}>{o.side}</span></td>
             <td>{o.suggested_entry}</td><td>{o.actual_entry}</td>
-            <td>{o.actual_stop_loss}</td><td>{o.actual_target}</td>
+            <td>{o.stop_now??o.actual_stop_loss}</td><td>{o.actual_target}</td>
             <td>{o.quantity}</td><td>₹{o.risk}</td>
             <td className={unr==null?'':unr>=0?'green-text':'red'}>{unr!=null?`₹${unr.toFixed(2)}`:'—'}</td>
             <td>{o.status}</td>
