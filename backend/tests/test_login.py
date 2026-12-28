@@ -64,7 +64,8 @@ def test_every_route_needs_a_login_except_the_listed_ones(clock):
     assert checked > 35
     for path in ("/docs", "/openapi.json", "/nothing", "/api//status", "/api/health/"):
         assert client.get(path, follow_redirects=False).status_code == 401
-    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds"}
+    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds",
+                                                     "scanner_age_seconds"}
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/market") as ws:
             ws.receive_json()

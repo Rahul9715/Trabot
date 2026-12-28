@@ -183,3 +183,9 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .pill.red{background:#3b1518;border-color:#7a2530;color:#ff9ea5}.real-book{border-color:#9f303d}
 :root[data-theme="light"] .pill.red{background:#fff0f1;border-color:#f5b8bc;color:#9b1c2a}
 .money-row{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}
+
+/* Scanner */
+.scan-styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px;margin:16px 0}
+.scan-styles .panel{margin:0}
+.scan-evidence{font-size:12px;line-height:1.5}
+.scan-pick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}

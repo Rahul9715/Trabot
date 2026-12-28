@@ -41,7 +41,11 @@ QUOTE_MAX_AGE = timedelta(seconds=120)
 FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
 JUMP = 0.30                             # a bigger move than this looks like a split
+ADJUSTED = 0.08                         # the previous close changed by this much overnight: a split or bonus
+ADJUSTED_RETRY = timedelta(minutes=5)   # after a failed look at one stock's own bars
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
+WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
+LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
 
 
 class DeskError(ValueError):
@@ -50,12 +54,15 @@ class DeskError(ValueError):
 
 class Desk:
     book = "PAPER"  # live.py overrides this, and how orders are executed
+    default_universe = "ALL"
 
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
         self.lock = threading.RLock()
         self.traded_elsewhere = lambda code: False  # live.py sets this, so a market is in one book at a time
+        self.liquid = None  # api.py sets this: (market, day) -> every liquid stock, or None if not ready yet
         self._next_scan: dict[str, datetime] = {}
+        self._looked: dict[tuple, tuple] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         problems = store.reconcile()
         if problems:
@@ -67,8 +74,10 @@ class Desk:
     # ── settings and controls ───────────────────────────────────────────────
     @property
     def settings(self) -> DeskSettings:
-        saved = self.store.get("settings")
-        return DeskSettings.model_validate(saved) if saved else DeskSettings()
+        saved = self.store.get("settings") or DeskSettings().model_dump()
+        for code in MARKETS:
+            saved[code]["universe"] = saved[code].get("universe") or self.default_universe
+        return DeskSettings.model_validate(saved)
 
     def update_settings(self, changes: dict) -> DeskSettings:
         with self.store.tx():
@@ -192,6 +201,7 @@ class Desk:
                 if qty != p["qty"]:
                     c.execute("INSERT INTO splits (market,symbol,qty_delta,ratio,at) VALUES (?,?,?,?,?)",
                               (market, symbol, qty - p["qty"], ratio, utcnow()))
+            self.store.put(f"checked:{market}:{symbol}", MARKETS[market].local_date(self.clock()).isoformat())
             self.store.clear(market, f"frozen:{symbol}")
 
     def _position(self, market: str, symbol: str) -> dict:
@@ -288,6 +298,7 @@ class Desk:
             except Exception as e:
                 self._fail(code, "cycle", e)
                 return
+            self.store.clear(code, "cycle")
             # Separate steps, so a failed scan can never stop position protection.
             for name, step in (("quotes", lambda: self._trade(market, session) if session else None),
                                ("scan", lambda: self._scan_if_due(market)),
@@ -323,20 +334,57 @@ class Desk:
         if self.store.one("SELECT 1 FROM scans WHERE market=? AND session_day=?", market.code, done.day.isoformat()):
             return None
         self._next_scan[market.code] = now + SCAN_RETRY
-        self._scan(market, done)
+        symbols = self._symbols(market, done)
+        if symbols is None:
+            self._next_scan.pop(market.code)
+            return False
+        self._scan(market, done, symbols)
         self._next_scan.pop(market.code, None)
         return None
 
-    def _scan(self, market: Market, done: Session) -> None:
+    def _symbols(self, market: Market, done: Session) -> list[str] | None:
+        """The stocks to scan, or None to look again on the next cycle."""
+        code, cfg = market.code, self.settings.market(market.code)
+        if cfg.universe == "LIST":
+            return cfg.symbols
+        if not self.liquid:
+            raise DataError("The Scanner is off, so there is no list of all stocks. Choose your own list instead.")
+        symbols = self.liquid(code, done.day)
+        if symbols is None:
+            if self.clock() > done.close + SCAN_DELAY + LIST_WAIT:
+                raise DataError("Waiting for the Scanner to read every stock. Check the Scanner tab.")
+            return None
+        warm = getattr(self.data[code], "warm", None)
+        if warm:
+            held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
+            if warm([*held, *symbols], self._first_bar(done), done.day, WARM_BATCH):
+                return None
+        return symbols
+
+    @staticmethod
+    def _first_bar(done: Session):
+        return done.day - timedelta(days=int(max(s.warmup for s in STRATEGIES.values()) * 1.6) + 20)
+
+    def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
         code, cfg = market.code, self.settings.market(market.code)
         strategy = STRATEGIES[cfg.strategy]
         held = {p["symbol"]: p for p in self.store.all("SELECT * FROM positions WHERE market=?", code)}
-        wanted = list(dict.fromkeys([*held, *cfg.symbols]))
-        longest = max(s.warmup for s in STRATEGIES.values())
-        bars = self.data[code].daily_bars(wanted, done.day - timedelta(days=int(longest * 1.6) + 20), done.day)
+        wanted = list(dict.fromkeys([*held, *symbols]))
+        bars = self.data[code].daily_bars(wanted, self._first_bar(done), done.day)
         ready = {s: b for s, b in bars.items() if b and b[-1].day == done.day}
         late = [s for s in wanted if s not in ready]
-        if any(s in late for s in held) or len(ready) < MIN_COVERAGE * len(wanted):
+        # A stock with no price for the session before either is probably suspended or delisted. Waiting for it would
+        # stop the trailing stops and exits of every other position.
+        before = market.last_completed(done.open).day
+        gone = [s for s in held if s in late and not (bars.get(s) and bars[s][-1].day >= before)]
+        for s in held:
+            if s in gone:
+                self.store.alert(code, f"noprice:{s}", f"{s} has had no daily price since "
+                                 f"{bars[s][-1].day if bars.get(s) else 'it was bought'}. It may be suspended or "
+                                 "delisted, so its stop can't move. Check it with your broker.", "ERROR")
+            else:
+                self.store.clear(code, f"noprice:{s}")
+        if any(s in late and s not in gone for s in held) or len(ready) < MIN_COVERAGE * (len(wanted) - len(gone)):
             raise DataError(f"Waiting for complete {done.day} prices for {', '.join(late[:8])}"
                             f"{' and more' if len(late) > 8 else ''}")
 
@@ -345,17 +393,18 @@ class Desk:
         nxt = market.next_session(done.day)
         with self.store.tx() as c:
             for sym, p in held.items():
-                self._update_position(c, market, p, ready[sym])
-            self._record_benchmark(c, code, [ready[s] for s in cfg.symbols if s in ready])
-            healthy, breadth = market_healthy([ready[s] for s in cfg.symbols if s in ready], strategy.trend_days)
+                if sym in ready:
+                    self._update_position(c, market, p, ready[sym])
+            self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
+            healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready], strategy.trend_days)
             found = []
             if healthy:
-                found = [(s, e) for s in cfg.symbols if s in ready and s not in held
+                found = [(s, e) for s in symbols if s in ready and s not in held
                          and (e := find_entry(ready[s], strategy))]
                 found.sort(key=lambda x: -x[1].score)
             outcome = self._propose(c, market, cfg, found, nxt)
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
-                "checked": len(ready), "no_data": late, "above_trend_pct": round(breadth * 100),
+                "checked": len(ready), "no_data": late[:20], "above_trend_pct": round(breadth * 100),
                 "healthy": healthy, "signals": len(found), **outcome})))
 
     def _record_benchmark(self, c, code: str, watchlist: list) -> None:
@@ -461,7 +510,7 @@ class Desk:
         if p["frozen"]:
             self.store.put(f"suspect:{code}:{symbol}", q.price)
             return
-        if abs(q.price / p["last_close"] - 1) > JUMP:
+        if abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
             self._freeze(p, q.price)
             return
         self.store.run("UPDATE positions SET mark=?, mark_at=? WHERE market=? AND symbol=?",
@@ -469,6 +518,43 @@ class Desk:
         reason = p["exit_reason"] or (f"Stop hit at {p['stop']:.2f}" if q.price <= p["stop"] else None)
         if reason:
             self._sell(market, p, q, reason)
+
+    def _adjusted(self, market: Market, p: dict, q: Quote) -> bool:
+        """Whether the exchange changed the previous close, as it does for a bonus issue. A crash doesn't change it."""
+        today = market.local_date(self.clock())
+        if not q.previous or market.local_date(datetime.fromisoformat(p["opened_at"])) == today:
+            return False
+        if self.store.get(f"checked:{market.code}:{p['symbol']}") == today.isoformat():
+            return False  # you already answered today
+        scanned = self.store.one("SELECT MAX(session_day) d FROM scans WHERE market=?", market.code)["d"]
+        if scanned != market.last_completed(market.session(today).open).day.isoformat():
+            return self._adjusted_since(market, p, q, scanned, today)
+        return abs(q.previous / p["last_close"] - 1) > ADJUSTED
+
+    def _adjusted_since(self, market: Market, p: dict, q: Quote, scanned: str | None, today) -> bool:
+        """The same check after a missed scan, when the saved close is too old to compare. Reads the stock's own bars.
+
+        If they can't be read, the answer is no, so a real crash still sells.
+        """
+        key, now = (market.code, p["symbol"]), self.clock()
+        day, retry, answer = self._looked.get(key, (None, now, False))
+        if day == today and (retry is None or now < retry):
+            return answer
+        self._looked[key] = (today, now + ADJUSTED_RETRY, False)
+        last = market.last_completed(market.session(today).open).day
+        try:
+            bars = self.data[market.code].daily_bars([p["symbol"]], last - timedelta(days=30), last).get(p["symbol"])
+        except Exception:
+            log.exception("Could not check %s for a split", p["symbol"])
+            return False
+        if not bars or bars[-1].day != last:
+            return False
+        # The bars may still be as traded, or already adjusted. Then the close saved on its own day no longer matches.
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"])).isoformat()
+        then = next((b.close for b in bars if b.day.isoformat() == scanned and scanned >= opened), p["last_close"])
+        answer = max(abs(q.previous / bars[-1].close - 1), abs(then / p["last_close"] - 1)) > ADJUSTED
+        self._looked[key] = (today, None, answer)
+        return answer
 
     def _freeze(self, p: dict, price: float) -> None:
         """Pause a position. Its value stays at the last trusted price, so a split can't fake a loss."""

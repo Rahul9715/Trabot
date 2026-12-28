@@ -1,4 +1,4 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 
 const VIEWS=['auto','bullish','bearish','neutral','volatile'];
 const inr=n=>'₹'+Number(n).toLocaleString('en-IN',{maximumFractionDigits:0});
@@ -15,6 +15,8 @@ export function OptionsTab({call}){
   const [res,setRes]=useState(null);
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState('');
+  const [names,setNames]=useState(['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY']);
+  useEffect(()=>{call('/api/scanner/underlyings').then(r=>setNames(r.underlyings)).catch(()=>{});},[]);
   const set=(k,v)=>setF(p=>({...p,[k]:v}));
   async function run(){
     setBusy(true);setErr('');
@@ -30,8 +32,8 @@ export function OptionsTab({call}){
       <div className="panel-title"><span>Options strategy analyser</span></div>
       <p className="muted small">Defined-risk structures only (no naked shorts). Ranked by expected value after estimated charges within your risk budget. Analysis only — no orders are placed.</p>
       <div className="opt-form">
-        <label>Underlying<select value={f.underlying} onChange={e=>set('underlying',e.target.value)}>
-          {['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY'].map(u=><option key={u}>{u}</option>)}</select></label>
+        <label>Stock or index<input list="option-names" value={f.underlying} onChange={e=>set('underlying',e.target.value.toUpperCase().trim())}/>
+          <datalist id="option-names">{names.map(u=><option key={u} value={u}/>)}</datalist></label>
         <label>View<select value={f.view} onChange={e=>set('view',e.target.value)}>{VIEWS.map(v=><option key={v}>{v}</option>)}</select></label>
         <label>Lots<input type="number" min="1" value={f.lots} onChange={e=>set('lots',e.target.value)}/></label>
         <label>Max loss ₹ (blank = config)<input type="number" value={f.max_risk} onChange={e=>set('max_risk',e.target.value)}/></label>

@@ -52,3 +52,8 @@ LIVE_MAX_ORDER_INR = float(os.getenv("LIVE_MAX_ORDER_INR", "30000"))
 LIVE_MAX_BUYS_PER_DAY = int(os.getenv("LIVE_MAX_BUYS_PER_DAY", "5"))
 if not (0 < LIVE_MAX_ORDER_INR < float("inf")) or LIVE_MAX_BUYS_PER_DAY < 0:
     raise RuntimeError("LIVE_MAX_ORDER_INR must be a positive amount and LIVE_MAX_BUYS_PER_DAY can't be negative.")
+
+# ── Scanner (app/scanner): every liquid stock and option underlying, paper trades only ──
+# Uses the same read-only data credentials as the stock desk.
+SCANNER_DB_PATH = os.getenv("SCANNER_DB_PATH", "") or os.path.join(os.path.dirname(STOCKS_DB_PATH), "scanner.db")
+SCANNER_ENABLED = os.getenv("SCANNER_ENABLED", "true").lower() == "true"
