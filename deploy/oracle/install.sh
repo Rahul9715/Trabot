@@ -5,6 +5,7 @@
 # Options (environment): TRABOT_BRANCH=main  TRABOT_SEARXNG=yes  TRABOT_TAILSCALE=yes
 set -euo pipefail
 umask 022
+cd /  # the service users cannot read the caller's home folder
 
 REPO=${TRABOT_REPO:-https://github.com/Rahul9715/Trabot.git}
 BRANCH=${TRABOT_BRANCH:-main}

@@ -4,6 +4,8 @@ set -euo pipefail
 umask 022
 [ "$(id -u)" = 0 ] || exec sudo -- "$0" "$@"
 . /usr/local/lib/trabot/common.sh
+[ "${1:-}" != restore ] || [ -z "${2:-}" ] || set -- restore "$(realpath -- "$2")"
+cd /  # the service users cannot read the caller's home folder
 
 usage() {
   cat <<'H'
