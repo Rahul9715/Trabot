@@ -28,6 +28,8 @@ import asyncio as _asyncio
 async def _lifespan(app):
     from .strategy import run_strategies
     auth.announce_setup()
+    helper = keeper.Keeper(lambda: refresh_intelligence(IntelligenceRefresh()))
+    helper.start()
     async def _loop():
         while True:
             try:
@@ -37,12 +39,10 @@ async def _lifespan(app):
             await _asyncio.sleep(1)
     task = _asyncio.create_task(_loop())
     stocks_api.start()
-    helper = keeper.Keeper(lambda: refresh_intelligence(IntelligenceRefresh()))
-    helper.start()
     yield
     task.cancel()
-    await _asyncio.to_thread(helper.stop)
     await _asyncio.to_thread(stocks_api.stop)
+    await _asyncio.to_thread(helper.stop)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
