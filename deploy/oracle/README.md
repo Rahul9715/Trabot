@@ -7,12 +7,20 @@ You need: an Oracle Cloud account with Mumbai or Hyderabad as its home region, a
 ## Staying at zero cost
 
 - Pick only options marked **Always Free-eligible**, in your **home region**, and do not upgrade the account.
-- The [current free limits](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) (checked December 2026) are 2 Arm CPUs and 12 GB of memory in total, 200 GB of disk, 20 GB of Object Storage and 10 TB of outbound data a month. This setup uses 1 CPU, 2 GB of memory and about 50 GB of disk.
+- The [current free limits](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) (checked December 2026) are 2 Arm CPUs and 12 GB of memory in total, two 1 GB AMD servers, 200 GB of disk, 20 GB of Object Storage and 10 TB of outbound data a month. This setup uses 1 CPU, 2 GB of memory and about 50 GB of disk.
 - During the 30-day trial, anything outside those limits spends trial credit and stops when the trial ends.
 
 ## 1. Create the server
 
-In the [Oracle console](https://cloud.oracle.com), check that the region at the top right is your home region, then open **Compute > Instances > Create instance**.
+The quickest way is a script. In the [Oracle console](https://cloud.oracle.com), open **Cloud Shell** (the terminal icon at the top right) and run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rahul9715/Trabot/main/deploy/oracle/create-server.sh | bash
+```
+
+It tries the free Arm server first (2 GB), then the free AMD one (1 GB), and stops if another server exists. If Oracle has neither, run it again later. It prints an `ssh` command to run in the same Cloud Shell, where the server's key stays. Then go to [step 2](#2-install-trabot) and run only the last two commands.
+
+To create the server by hand instead, check that the region at the top right is your home region, then open **Compute > Instances > Create instance**.
 
 | Setting | Choose |
 |---|---|
@@ -26,6 +34,7 @@ In the [Oracle console](https://cloud.oracle.com), check that the region at the 
 Select **Create** and copy the **public IP address** once the server is running.
 
 - **"Out of capacity":** free Arm servers run out at times. Try another availability domain if your region offers one, or try again later.
+- **AMD instead of Arm:** `VM.Standard.E2.1.Micro` is also Always Free and has 1 GB of memory. Trabot used about 37% of it when first installed.
 - **Why only 2 GB:** Trabot needs well under that, and Oracle can take back a server that looks idle (see [Limits](#limits-to-know-about)). A smaller server looks less idle.
 
 ## 2. Install Trabot
