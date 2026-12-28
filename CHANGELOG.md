@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: feed and intelligence look after themselves
+- The NSE price feed connects on start and reconnects by itself, using `UPSTOX_ANALYTICS_TOKEN`. Global intelligence refreshes by itself while the agent is on.
+- While NSE is closed, the feed check says so instead of flickering. READY now needs the market to be open, so an old price sent on connecting no longer counts as live.
+- The Upstox SDK skipped certificate checks on the price stream. Trabot now turns them on.
+
 ## Unreleased: real orders for the stock desk
 - The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
 - Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
