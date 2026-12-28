@@ -60,7 +60,7 @@ If it stops partway, fix what it reports and run it again. It keeps your setting
 3. From your computer, check that `ssh ubuntu@trabot` works over Tailscale, without the key file.
 4. Only then close the public door: in Oracle, open **Networking > Virtual cloud networks > your network > Security > Default security list** and delete the ingress rule for **TCP port 22**. Add it back if you ever lose access through Tailscale.
 
-5. Open the dashboard and create your login: run `sudo trabot setup-code` on the server, enter that code, and set a password and an authenticator app. Save the recovery codes. If you lose your phone, run `sudo trabot reset-login`. (Versions from before the login was added skip this step.)
+5. Open the dashboard and create your login: run `sudo trabot setup-code` on the server, enter that code, and set a password and an authenticator app. Save the recovery codes. If you lose your phone, run `sudo trabot reset-login`.
 
 Keep your Tailscale network to yourself. Never open ports 80, 443, 8000 or 8088 in Oracle, and do not turn on Tailscale Funnel.
 
@@ -91,27 +91,29 @@ Run `sudo trabot set NAME` for each one you use. The value stays hidden, and Tra
 |---|---|
 | `UPSTOX_CLIENT_ID`, `UPSTOX_CLIENT_SECRET` | Upstox sign-in |
 | `NVIDIA_API_KEY` or `OPENAI_API_KEY` | AI research summaries |
-| `UPSTOX_ANALYTICS_TOKEN`, `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | Indian and US stock prices (needs the stock desk from pull request 5) |
+| `UPSTOX_ANALYTICS_TOKEN`, `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | Indian and US stock prices |
 
 In your Upstox app settings, set the redirect URL to the one the installer printed. `sudo trabot connect` prints it again.
 
-For features that need the daily Upstox access token, sign in each trading day, then run `sudo trabot token` and paste it. This restarts Trabot, so do it before you start the bot.
+Get the Analytics Token from the **Analytics** tab of your [Upstox developer apps](https://account.upstox.com/developer/apps#analytics). It only reads prices and lasts one year, so note the expiry date.
+
+The older intraday engine reads its price feed with `UPSTOX_ACCESS_TOKEN` instead. Upstox says the Analytics Token also covers live price feeds, so you can try setting the same value there with `sudo trabot token`. This has not been tested. The Stocks tab does not need it.
 
 ## Everyday commands
 
 ```text
 sudo trabot status           Is everything healthy?
 sudo trabot logs             Follow the log
-sudo trabot token            Paste today's Upstox access token
 sudo trabot set NAME         Change a setting
 sudo trabot backup           Back up now
 sudo trabot restore FILE     Go back to a backup in /var/backups/trabot
+sudo trabot setup-code       Show the code for the first dashboard login
 sudo trabot update           Install the latest tested version from GitHub now
 ```
 
 ## Real orders
 
-Skip this while you are on paper. Read `docs/LIVE_TRADING.md` in full first (it arrives with the real-orders change).
+Skip this while you are on paper. Read [`docs/LIVE_TRADING.md`](../../docs/LIVE_TRADING.md) in full first.
 
 1. **Get a fixed address.** Upstox accepts orders only from an address you register, and lets you change it once a week. The address you got in step 1 is lost if the server is deleted, so swap it for a reserved one first:
    - In Oracle, open your instance's **Attached VNICs > primary VNIC > IPv4 addresses**, edit the address, choose **No public IP** and save.

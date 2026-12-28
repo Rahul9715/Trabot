@@ -37,7 +37,7 @@ build_app() {
   as_build "$APP/venv/bin/python" -m compileall -q "$APP/backend/app"
   say "Building the dashboard"
   ( cd "$APP/frontend" && as_build npm ci --no-audit --no-fund --loglevel=error \
-      && VITE_API_BASE='' as_build npm run build -- --outDir dist.new --emptyOutDir )
+      && as_build npm run build -- --outDir dist.new --emptyOutDir )
   as_build rm -rf "$APP/frontend/dist.old"
   [ ! -d "$APP/frontend/dist" ] || as_build mv "$APP/frontend/dist" "$APP/frontend/dist.old"
   as_build mv "$APP/frontend/dist.new" "$APP/frontend/dist"

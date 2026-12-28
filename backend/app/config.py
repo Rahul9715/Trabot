@@ -36,3 +36,19 @@ SEARXNG_CACHE_SECONDS = int(os.getenv("SEARXNG_CACHE_SECONDS", "300"))
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "")
 NVIDIA_BASE_URL = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
 NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+
+# ── Stock desk (app/stocks): Indian and US stocks ──
+# Read-only market data credentials. Orders use the daily Upstox login instead (see app/stocks/broker.py).
+UPSTOX_ANALYTICS_TOKEN = os.getenv("UPSTOX_ANALYTICS_TOKEN", "") or UPSTOX_ACCESS_TOKEN
+ALPACA_API_KEY_ID = os.getenv("ALPACA_API_KEY_ID", "")
+ALPACA_API_SECRET_KEY = os.getenv("ALPACA_API_SECRET_KEY", "")
+STOCKS_DB_PATH = os.getenv("STOCKS_DB_PATH", "./data/stocks.db")
+STOCKS_ENGINE_ENABLED = os.getenv("STOCKS_ENGINE_ENABLED", "true").lower() == "true"
+
+# Real orders. The database and the login file sit next to the paper database unless set.
+STOCKS_LIVE_DB_PATH = os.getenv("STOCKS_LIVE_DB_PATH", "") or os.path.join(os.path.dirname(STOCKS_DB_PATH), "stocks-live.db")
+UPSTOX_SESSION_PATH = os.getenv("UPSTOX_SESSION_PATH", "") or os.path.join(os.path.dirname(STOCKS_DB_PATH), "upstox-session.json")
+LIVE_MAX_ORDER_INR = float(os.getenv("LIVE_MAX_ORDER_INR", "30000"))
+LIVE_MAX_BUYS_PER_DAY = int(os.getenv("LIVE_MAX_BUYS_PER_DAY", "5"))
+if not (0 < LIVE_MAX_ORDER_INR < float("inf")) or LIVE_MAX_BUYS_PER_DAY < 0:
+    raise RuntimeError("LIVE_MAX_ORDER_INR must be a positive amount and LIVE_MAX_BUYS_PER_DAY can't be negative.")

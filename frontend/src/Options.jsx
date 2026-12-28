@@ -6,7 +6,7 @@ const inr=n=>'₹'+Number(n).toLocaleString('en-IN',{maximumFractionDigits:0});
 export function Sources({sources}){
   if(!sources||!sources.length) return null;
   return <details className="sources"><summary>{sources.length} SearXNG sources</summary>
-    <ol>{sources.map(s=><li key={s.ref}><a href={s.url} target="_blank" rel="noreferrer">{s.title||s.url}</a>
+    <ol>{sources.filter(s=>/^https?:\/\//i.test(s.url)).map(s=><li key={s.ref}><a href={s.url} target="_blank" rel="noreferrer">{s.title||s.url}</a>
       <span className="muted small"> · {s.published||'date n/a'} · {s.engine}</span></li>)}</ol></details>;
 }
 

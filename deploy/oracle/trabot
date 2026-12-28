@@ -11,7 +11,7 @@ usage() {
   cat <<'H'
 sudo trabot status           Show whether everything is healthy
 sudo trabot logs             Follow the backend log (Ctrl+C to stop)
-sudo trabot token            Paste today's Upstox access token and restart
+sudo trabot token            Set UPSTOX_ACCESS_TOKEN (older intraday engine) and restart
 sudo trabot set NAME         Change one setting (asks for the value, hides it)
 sudo trabot restart          Restart the backend
 sudo trabot stop | start     Stop or start the backend
