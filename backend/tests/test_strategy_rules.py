@@ -284,7 +284,7 @@ def test_the_paper_desk_makes_the_same_trades_as_the_backtest(tmp_path, monkeypa
     feed = Replay(data, lambda: clock[0])
     desk = Desk(Store(tmp_path / "stocks.db"), {"IN": feed}, None, clock=lambda: clock[0])
     limits = {"symbols": list(data), "capital": 50_000, "risk_per_trade": 1000, "max_positions": 2,
-              "max_entries_per_day": 2, "daily_loss_limit": 10_000}
+              "max_entries_per_day": 2, "daily_loss_limit": 10_000, "strategy": "MOMENTUM"}
     if "universe" in MarketSettings.model_fields:  # pull request 10 adds a choice between this list and all stocks
         limits["universe"] = "LIST"
     desk.update_settings({"mode": "AUTO", "max_cost_to_risk": 0.5, "max_drawdown": 1e6, "IN": limits})
