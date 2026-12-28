@@ -12,7 +12,7 @@ NODE_MAJOR=22
 
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo." >&2; exit 1; }
 . /etc/os-release
-[ "${ID:-}" = ubuntu ] && [ "${VERSION_ID%%.*}" -ge 24 ] || { echo "This needs Ubuntu 24.04 or newer." >&2; exit 1; }
+if [ "${ID:-}" != ubuntu ] || [ "${VERSION_ID%%.*}" -lt 24 ]; then echo "This needs Ubuntu 24.04 or newer." >&2; exit 1; fi
 
 echo "==> Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
