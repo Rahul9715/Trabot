@@ -585,12 +585,13 @@ def test_upstox_login_saves_the_token_without_showing_it(web, w, monkeypatch):
     async def exchange(code):
         return {"access_token": "secret-token", "user_id": "AB1234"}
     monkeypatch.setattr(main.upstox, "exchange_code", exchange)
-    main.oauth_states.add("s1")
+    monkeypatch.setattr("app.upstox.UPSTOX_CLIENT_ID", "client")
     c = TestClient(main.app)
-    page = c.get("/api/broker/upstox/callback?code=abc&state=s1")
+    state = c.get("/api/broker/upstox/login").json()["state"]
+    page = c.get(f"/api/broker/upstox/callback?code=abc&state={state}")
     assert page.status_code == 200 and "secret-token" not in page.text and "AB1234" not in page.text
     assert w.live.broker.session.token() == "secret-token"
-    assert c.get("/api/broker/upstox/callback?code=abc&state=s1").status_code == 400
+    assert c.get(f"/api/broker/upstox/callback?code=abc&state={state}").status_code == 400
 
 
 def test_the_old_live_route_still_places_nothing():
