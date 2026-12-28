@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: scanner for all instruments
+- Added a Scanner tab (`backend/app/scanner/`, `/api/scanner`) covering every liquid NSE and US stock and every NSE option underlying. It trades on paper only.
+- Styles: intraday, stocks held for days (list only, because they lost money in tests), monthly momentum, and option debit spreads. Each has its own paper account and limits.
+- Tested the rules, and the stock desk's, on recent prices they had never seen. The stock desk's two strategies lost to buy-and-hold in India; see `docs/SCANNER.md`.
+- The emergency kill switch halts the scanner too. `/api/health` reports `scanner_age_seconds`.
+
 ## Unreleased: real orders for the stock desk
 - The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
 - Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.

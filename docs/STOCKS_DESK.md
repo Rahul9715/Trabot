@@ -80,7 +80,20 @@ Same rules, sizing, costs and 5 bps slippage per fill as the desk. Signals use t
 
 No result is statistically significant (every t-statistic is between −1.4 and 1.7). The US runs have too few trades to conclude anything.
 
-**Data:** India is `Ram9219/NIFTY-50-Stock-Market-Data-2000---2022-` (50 stocks). US is `all_stocks_5yr.csv` from `plotly/datasets`, limited to the 50 stocks with the highest traded value in the first 60 sessions. Both are third-party, unverified and old, and are not committed here. The lists contain only companies that survived into later index lists, which flatters every number, including Hold. Recent years are untested.
+**Data:** India is `Ram9219/NIFTY-50-Stock-Market-Data-2000---2022-` (50 stocks). US is `all_stocks_5yr.csv` from `plotly/datasets`, limited to the 50 stocks with the highest traded value in the first 60 sessions. Both are third-party, unverified and old, and are not committed here. The lists contain only companies that survived into later index lists, which flatters every number, including Hold. Newer prices are tested below.
+
+### Newer, unseen prices
+
+The same rules on prices they were not written with, after costs:
+
+| Market | Strategy | Period | Trades | Return | Holding the same stocks |
+|---|---|---|---|---|---|
+| India, current watchlist | Momentum | Nov 2022 to Dec 2026 | 64 | −1.0% | +54.7% |
+| | Breakout | Nov 2022 to Dec 2026 | 56 | −36.5% | +54.7% |
+| US, 14 of the 35 watchlist stocks | Momentum | Mar 2018 to Dec 2026 | | +44% | +622% |
+| | Breakout | Mar 2018 to Dec 2026 | | +114% | +622% |
+
+Both strategies trailed simply holding in both markets. The watchlists were chosen recently, which flatters every column. The other 21 US stocks weren't in the data. Sources are in [SCANNER.md](SCANNER.md#data).
 
 Run it on your own data: `cd backend && python -m app.stocks.backtest IN <folder-of-SYMBOL.csv> --strategy MOMENTUM --from 2018-01-01`
 

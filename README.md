@@ -24,6 +24,10 @@ The v2.0 development baseline includes a FastAPI backend, React/Vite frontend, S
 
 The **Stocks** tab paper-trades NSE and US stocks from daily signals, with its own saved positions, limits and restart recovery. It needs free read-only price keys in `backend/.env`. Setup, design and backtest results are in [docs/STOCKS_DESK.md](docs/STOCKS_DESK.md).
 
+## Scanner (all liquid stocks and NSE options)
+
+The **Scanner** tab checks every liquid NSE and US stock and every NSE option underlying for intraday, short-term and option setups, and trades them with paper money only. What it covers and how each rule did in tests is in [docs/SCANNER.md](docs/SCANNER.md).
+
 ## Local setup
 
 Backend (Python 3.10+):

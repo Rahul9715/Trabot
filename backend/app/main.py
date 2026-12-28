@@ -19,6 +19,7 @@ from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
+from .scanner import api as scanner_api
 from .stocks import api as stocks_api
 
 from contextlib import asynccontextmanager
@@ -37,14 +38,17 @@ async def _lifespan(app):
             await _asyncio.sleep(1)
     task = _asyncio.create_task(_loop())
     stocks_api.start()
+    scanner_api.start()
     yield
     task.cancel()
+    await _asyncio.to_thread(scanner_api.stop)
     await _asyncio.to_thread(stocks_api.stop)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 init_audit()
 app.include_router(stocks_api.router)
+app.include_router(scanner_api.router)
 upstox = UpstoxClient()
 oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 
@@ -106,15 +110,17 @@ def readiness():
 # These stop trading or sell, so they must work even when nothing can be recorded. Where one of them
 # can also start something, its own route records that first and fails if it can't.
 _WORKS_WITHOUT_AUDIT = {("POST", "/api/bot"), ("POST", "/api/kill-switch"), ("DELETE", "/api/approval/session"),
-                        ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off")}
+                        ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off"),
+                        ("POST", "/api/scanner/halt"), ("POST", "/api/scanner/switch")}
 
 def works_without_audit(method: str, path: str) -> bool:
     return (method, path) in _WORKS_WITHOUT_AUDIT or (
-        method == "POST" and path.startswith("/api/stocks/positions/") and path.endswith("/close"))
+        method == "POST" and path.startswith(("/api/stocks/positions/", "/api/scanner/trades/")) and path.endswith("/close"))
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
-                   "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score"}
+                   "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score",
+                   "/api/scanner/overview"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path
@@ -144,7 +150,8 @@ async def audit_api_requests(request, call_next):
 def health():
     """Open without a login, for uptime checks. Keep account and trading details out of it."""
     return {"status": "ok", "mode": "paper", "bot_status": state.bot_status,
-            "stock_engine_age_seconds": stocks_api.heartbeat_ages()}
+            "stock_engine_age_seconds": stocks_api.heartbeat_ages(),
+            "scanner_age_seconds": scanner_api.heartbeat_ages()}
 
 @app.get("/api/status")
 def status():
@@ -253,7 +260,10 @@ def kill():
     state.kill_switch = True
     state.autonomous_mode = False
     try:
-        stocks_api.emergency_halt()
+        try:
+            stocks_api.emergency_halt()
+        finally:
+            scanner_api.emergency_halt()
     finally:
         record_event("EMERGENCY_KILL_SWITCH", {"reason": "user_action"})
     return {"kill_switch": True, "autonomous_mode": False,
