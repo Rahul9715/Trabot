@@ -5,6 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=-/etc/trabot/ops.env
+EnvironmentFile=-/etc/trabot/live.env
 ExecStart=/usr/bin/python3 -I /usr/local/lib/trabot/healthcheck.py
 TimeoutStartSec=120
 ProtectHome=yes

@@ -1,6 +1,6 @@
 # Run Trabot 24x7 on Oracle Cloud Always Free
 
-This sets up one small free server that runs Trabot in **paper mode**, restarts it after a crash or reboot, backs up its databases twice a day, and emails you if it goes down. The dashboard is reachable only from your own devices.
+This sets up one small free server that runs Trabot, in **paper mode** unless you decide otherwise, restarts it after a crash or reboot, backs up its databases twice a day, and emails you if it goes down. The dashboard is reachable only from your own devices.
 
 You need: an Oracle Cloud account with Mumbai or Hyderabad as its home region, a free [Tailscale](https://tailscale.com) account (the private network), and a free [Healthchecks.io](https://healthchecks.io) account (the downtime email).
 
@@ -60,7 +60,9 @@ If it stops partway, fix what it reports and run it again. It keeps your setting
 3. From your computer, check that `ssh ubuntu@trabot` works over Tailscale, without the key file.
 4. Only then close the public door: in Oracle, open **Networking > Virtual cloud networks > your network > Security > Default security list** and delete the ingress rule for **TCP port 22**. Add it back if you ever lose access through Tailscale.
 
-Trabot has no login of its own. Anyone you add to your Tailscale network can use the dashboard, so keep the network to yourself. Never open ports 80, 443, 8000 or 8088 in Oracle, and do not turn on Tailscale Funnel.
+5. Open the dashboard and create your login: run `sudo trabot setup-code` on the server, enter that code, and set a password and an authenticator app. Save the recovery codes. If you lose your phone, run `sudo trabot reset-login`. (Versions from before the login was added skip this step.)
+
+Keep your Tailscale network to yourself. Never open ports 80, 443, 8000 or 8088 in Oracle, and do not turn on Tailscale Funnel.
 
 ## 4. Turn on the downtime email
 
@@ -79,7 +81,7 @@ Backups run at 3:15 AM and 4:15 PM IST and stay on the server for 14 days. To ke
 3. Copy the URL. It is shown only once and ends in `/o/`.
 4. On the server, run `sudo trabot set BACKUP_UPLOAD_URL`, paste the URL, then run `sudo trabot backup`. It should say "Uploaded to Object Storage".
 
-This link can add files but cannot read them. Backups are small; delete old ones from the bucket once in a while. They do not contain your API keys, so keep those in a password manager.
+This link can add files but cannot read them. Backups are small; delete old ones from the bucket once in a while. They do not contain your API keys, dashboard login or Upstox session, so keep those in a password manager.
 
 ## 6. Add your keys
 
@@ -107,6 +109,23 @@ sudo trabot restore FILE     Go back to a backup in /var/backups/trabot
 sudo trabot update           Install the latest tested version from GitHub now
 ```
 
+## Real orders
+
+Skip this while you are on paper. Read `docs/LIVE_TRADING.md` in full first (it arrives with the real-orders change).
+
+1. **Get a fixed address.** Upstox accepts orders only from an address you register, and lets you change it once a week. The address you got in step 1 is lost if the server is deleted, so swap it for a reserved one first:
+   - In Oracle, open your instance's **Attached VNICs > primary VNIC > IPv4 addresses**, edit the address, choose **No public IP** and save.
+   - Edit it again, choose **Reserved public IP**, create a new one and save. The menu names can differ slightly.
+   - The internet connection drops for a moment. Do this outside market hours.
+   - Oracle's Always Free page does not mention reserved addresses. Other guides say they are free while in use, so check **Billing > Cost analysis** a day later.
+2. **Register it.** Run `sudo trabot ip` and enter that address in your Upstox app. If you rebuild the server, attach the same reserved address again. Do not send this server's traffic through a Tailscale exit node, because that changes the address.
+3. **Allow real orders on the server.** Run `sudo trabot live on` and type the phrase. This is the only place that turns it on.
+4. **Switch in the dashboard.** Trading stays on paper until you also choose real money in the Stocks tab.
+
+To stop new real trades, use **Back to paper** in the dashboard: it keeps the stops on shares you still hold. `sudo trabot live off` also stops those stops, so use it only once you hold nothing. It warns you if you do.
+
+While real orders are allowed, the server does not install new versions by itself. Run `sudo trabot update` when both markets are closed.
+
 ## How new versions reach the server
 
 Code reaches the server only from the `main` branch on GitHub:
@@ -126,7 +145,7 @@ This relies on the repository being public. If you make it private, the server n
 
 - **A restart leaves the bot stopped with the kill switch on.** This is Trabot's existing safety behaviour. The older intraday engine also keeps open paper trades in memory only, so a restart clears them. The audit history and the stock desk's database are kept. The downtime email does not tell you that the bot is stopped, because that is a normal state.
 - **Oracle can take back idle servers.** It may do so when, over 7 days, CPU (95th percentile), network and memory use are all under 20%. A 2 GB server should stay above 20% on memory, but that is an estimate until it is measured on the real server. Check **Memory utilization** under the instance's metrics after a day. If the server is removed, repeat steps 1 to 6 and restore the latest backup.
-- **Paper only.** The server forces `APP_MODE=paper` and `LIVE_TRADING_ENABLED=false`, whatever is in the settings file. Real orders would also need a fixed IP address registered with Upstox, which this setup does not create.
+- **Real orders are off** until you follow [Real orders](#real-orders). `LIVE_TRADING_ENABLED` in the settings file has no effect.
 - **Operating system:** Ubuntu installs security updates by itself but does not reboot by itself. Run `sudo reboot` on a weekend every month or so.
 
 ## What runs where

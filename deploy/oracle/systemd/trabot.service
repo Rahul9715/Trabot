@@ -1,5 +1,5 @@
 [Unit]
-Description=Trabot backend (paper trading)
+Description=Trabot backend
 Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0
@@ -10,6 +10,8 @@ Group=trabot
 WorkingDirectory=/opt/trabot/backend
 EnvironmentFile=/etc/trabot/trabot.env
 EnvironmentFile=/usr/local/lib/trabot/safety.env
+# Written only by "sudo trabot live on".
+EnvironmentFile=-/etc/trabot/live.env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # One process only: the engine and dashboard controls keep state in memory.
 # Access logs stay off because the Upstox sign-in code arrives in a URL.
@@ -30,7 +32,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# IPv4 only: Upstox accepts orders from one registered address, which is IPv4.
+RestrictAddressFamilies=AF_INET AF_UNIX
 CapabilityBoundingSet=
 
 [Install]

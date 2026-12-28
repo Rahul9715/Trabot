@@ -18,7 +18,11 @@ sudo trabot stop | start     Stop or start the backend
 sudo trabot backup           Back up now
 sudo trabot restore FILE     Replace the databases with a backup
 sudo trabot update           Install the latest tested version from GitHub now
+sudo trabot setup-code       Show the code for the first dashboard login
+sudo trabot unlock           Sign in again now after too many failed attempts
 sudo trabot reset-login      Set up the dashboard login again (lost phone or password)
+sudo trabot live on | off    Allow or forbid real orders on this server
+sudo trabot ip               Show the public address Upstox sees
 sudo trabot connect          Connect to Tailscale and print the dashboard address
 
 Restarting always leaves the bot stopped with the kill switch on, and clears
@@ -67,6 +71,10 @@ for name in names:
     con.close()
 print("Backup is intact:", ", ".join(names))
 PY
+  if ls "$tmp"/stocks-live.db >/dev/null 2>&1; then
+    echo "This backup includes real-money records. Trades made after it will be missing."
+    echo "Compare every position with Upstox before you trade again."
+  fi
   read -rp "Replace the current databases with this backup? Type yes: " answer
   [ "$answer" = yes ] || { rm -rf "$tmp"; die "Nothing was changed."; }
   systemctl stop trabot.service
@@ -103,6 +111,9 @@ update() {
   if [ "$scheduled" = --scheduled ] && [ "$(cat "$failed" 2>/dev/null)" = "$after" ]; then
     echo "Skipping ${after:0:7}: it already failed to install here."; return
   fi
+  if [ "$scheduled" = --scheduled ] && [ -f /etc/trabot/live.env ]; then
+    echo "Version ${after:0:7} is ready. Real orders are allowed here, so install it yourself: sudo trabot update"; return
+  fi
   repo=$(as_build git -C "$APP" remote get-url origin | sed -E 's#^https://github.com/##; s#\.git$##')
   result=$(python3 -I "$LIB/ci_status.py" "$repo" "$after") || die "Nothing was changed."
   case "$result" in
@@ -136,12 +147,64 @@ apply_version() {
   wait_healthy
 }
 
-reset_login() {
-  [ -e "$APP/backend/app/auth.py" ] || [ -d "$APP/backend/app/auth" ] || die "This version of Trabot has no login yet."
+login_tool() {
+  [ -f "$APP/backend/app/auth.py" ] || die "This version of Trabot has no login yet."
   ( cd "$APP/backend" && runuser -u trabot -- env AUDIT_DB_PATH=/var/lib/trabot/audit.db PYTHONDONTWRITEBYTECODE=1 \
-      "$APP/venv/bin/python" -m app.auth reset )
-  restart_app
-  echo "The one-time setup code is in the log: sudo trabot logs"
+      "$APP/venv/bin/python" -m app.auth "$1" )
+}
+
+setup_code() {
+  [ -f "$APP/backend/app/auth.py" ] || die "This version of Trabot has no login yet."
+  journalctl -u trabot -o cat --no-pager | grep -i "setup code:" | tail -1 | sed 's/^ *//' | grep . \
+    || echo "No setup code found. If the login is already set up, none is needed."
+}
+
+# Real positions or unfinished real orders. Prints nothing when there are none.
+real_exposure() {
+  [ -f /var/lib/trabot/stocks-live.db ] || return 0
+  runuser -u trabot -- python3 -I - <<'PY'
+import sqlite3
+con = sqlite3.connect("file:/var/lib/trabot/stocks-live.db?mode=ro", uri=True, timeout=10)
+tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+if "positions" in tables:
+    for (symbol,) in con.execute("SELECT symbol FROM positions"):
+        print("position:", symbol)
+if "broker_orders" in tables:
+    for (symbol,) in con.execute("SELECT symbol FROM broker_orders WHERE status IN ('SENDING','WORKING')"):
+        print("open order:", symbol)
+PY
+}
+
+live() {
+  local answer exposure
+  case "${1:-}" in
+    on)
+      [ -f "$APP/backend/app/auth.py" ] && [ -f "$APP/backend/app/stocks/live.py" ] \
+        || die "This version of Trabot cannot place real orders with a login. Install it first."
+      cat <<'T'
+This lets the stock desk place real Upstox orders with your money.
+Read docs/LIVE_TRADING.md first. You can lose money, and stops only work while
+this server is running and you have logged in to Upstox that day.
+Trading stays on paper until you also switch to real money in the dashboard.
+While this is on, new versions are not installed automatically.
+T
+      read -rp "Type ALLOW REAL ORDERS to continue: " answer
+      [ "$answer" = "ALLOW REAL ORDERS" ] || die "Nothing was changed."
+      echo LIVE_TRADING_ENABLED=true | install -m644 /dev/stdin /etc/trabot/live.env
+      restart_app ;;
+    off)
+      exposure=$(real_exposure) || die "Could not read the real-money database, so nothing was changed."
+      if [ -n "$exposure" ]; then
+        printf '%s\n' "$exposure"
+        echo "Turning this off stops the automatic stops on the items above."
+        echo "To stop new trades but keep the stops, use \"Back to paper\" in the dashboard instead."
+        read -rp "Type TURN OFF STOPS to continue anyway: " answer
+        [ "$answer" = "TURN OFF STOPS" ] || die "Nothing was changed."
+      fi
+      rm -f /etc/trabot/live.env
+      restart_app ;;
+    *) if [ -f /etc/trabot/live.env ]; then echo "Real orders are allowed on this server."; else echo "Paper only."; fi ;;
+  esac
 }
 
 connect() {
@@ -182,7 +245,11 @@ case "${1:-help}" in
   restore) restore "${2:-}" ;;
   update) update "${2:-}" ;;
   connect) connect ;;
-  reset-login) reset_login ;;
+  setup-code) setup_code ;;
+  reset-login) login_tool reset ;;
+  unlock) login_tool unlock ;;
+  live) live "${2:-}" ;;
+  ip) curl -4 -fsS -m 10 https://checkip.amazonaws.com ;;
   _apply) apply_version "$2" "$3" ;;
   help|-h|--help) usage ;;
   *) usage; exit 1 ;;

@@ -28,7 +28,7 @@ def get(path: str) -> bytes:
 
 
 def check_backend() -> tuple[list[str], str]:
-    """Return (problems, short description of the bot's state)."""
+    """Return (problems that a restart may fix, short description of the bot's state)."""
     try:
         try:
             status = json.loads(get("/api/health"))
@@ -39,8 +39,6 @@ def check_backend() -> tuple[list[str], str]:
     except Exception as exc:
         return [f"backend not answering ({type(exc).__name__})"], "unknown"
     problems = []
-    if status.get("mode") != "paper" or status.get("live_orders_enabled"):
-        problems.append("backend is not in paper mode")
     try:
         overview = json.loads(get("/api/stocks/overview"))
         # The stock engine is optional: only judge it when it has reported a heartbeat.
@@ -56,7 +54,10 @@ def check_backend() -> tuple[list[str], str]:
             problems.append(f"stock engine status returned {exc.code}")
     except Exception as exc:
         problems.append(f"stock engine status unreadable ({type(exc).__name__})")
-    return problems, str(status.get("bot_status", "unknown"))
+    bot = str(status.get("bot_status", "unknown"))
+    if os.getenv("LIVE_TRADING_ENABLED", "").lower() == "true":
+        bot += ", real orders allowed on this server"
+    return problems, bot
 
 
 def check_server() -> list[str]:
