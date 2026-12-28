@@ -1,4 +1,5 @@
 import os, httpx, urllib.parse
+from datetime import date
 from .config import (
     UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET, UPSTOX_REDIRECT_URI,
     UPSTOX_ACCESS_TOKEN, UPSTOX_MODE, UPSTOX_SANDBOX_TOKEN
@@ -117,7 +118,10 @@ async def option_chain(underlying: str, expiry: str):
 
 async def historical_candles(instrument_key: str, interval: str, from_date: str, to_date: str):
     """Returns [(iso_ts, o, h, l, c, v)] ascending. interval e.g. '1minute','30minute','day'."""
-    import urllib.parse
+    # These become part of the URL path of a request that carries the broker token.
+    if interval not in {"1minute", "30minute", "day", "week", "month"}:
+        raise ValueError("interval must be 1minute, 30minute, day, week or month.")
+    from_date, to_date = (date.fromisoformat(d).isoformat() for d in (from_date, to_date))
     k = urllib.parse.quote(instrument_key, safe="")
     headers = {"Accept": "application/json"}
     if _data_token():

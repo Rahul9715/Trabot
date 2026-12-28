@@ -20,6 +20,10 @@
 
 The v2.0 development baseline includes a FastAPI backend, React/Vite frontend, SQLite append-only audit ledger with SHA-256 hash chain, candidate review fields, paper-trade suggested-versus-actual values, daily-loss reset controls, and light/dark dashboard theme.
 
+## Stock desk (Indian and US stocks)
+
+The **Stocks** tab paper-trades NSE and US stocks from daily signals, with its own saved positions, limits and restart recovery. It needs free read-only price keys in `backend/.env`. Setup, design and backtest results are in [docs/STOCKS_DESK.md](docs/STOCKS_DESK.md).
+
 ## Local setup
 
 Backend (Python 3.10+):
@@ -44,6 +48,8 @@ npm run dev
 
 Dashboard: http://127.0.0.1:5173
 
+The first time, the backend prints a setup code. Enter it in the dashboard to create your login (password plus an authenticator app). See `docs/SECURITY_TEST.md` for how the login works and what to do if you lose your phone.
+
 Backend tests:
 
 ```bash
@@ -56,6 +62,6 @@ See `ARCHITECTURE.md`, `CHANGELOG.md`, `REVIEW_REPORT.md`, `CODEX.md` and `SECUR
 
 ## Outstanding work
 
-Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, authentication/security hardening, and compliance review remain outstanding.
+Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, and compliance review remain outstanding.
 
 A passing health/readiness check is not proof of production readiness and is not a trade signal.
