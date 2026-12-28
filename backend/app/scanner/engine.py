@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS style_pnl (style TEXT NOT NULL, day TEXT NOT NULL, pn
 SCAN_DELAY = timedelta(minutes=30)
 SCAN_RETRY = timedelta(minutes=15)
 BATCH = 60                       # symbols read per cycle, so a scan never holds up a cycle for long
-LIQUID = {"IN": (500, 20.0, 5e7), "US": (500, 5.0, 0.0)}  # most traded names, lowest price, lowest turnover
+# Most names, lowest price, lowest turnover. About 1,000 NSE stocks trade ₹5 crore a day, and they are 98% of all trading.
+LIQUID = {"IN": (1500, 20.0, 5e7), "US": (1000, 5.0, 0.0)}
 QUOTE_MAX_AGE = timedelta(seconds=120)
 JUMP = 0.30
 HISTORY = {"IN": 410, "US": 340}  # calendar days of bars
@@ -227,6 +228,11 @@ class Scanner:
         if age > QUOTE_MAX_AGE:
             return f"last price is {int(age.total_seconds() // 60)} min old"
         return "price has a future timestamp" if age < -timedelta(seconds=60) else None
+
+    def liquid(self, code: str, day: date) -> list[str] | None:
+        """Every liquid stock as of a finished scan, for the stock desk. None until that day's scan is done."""
+        state = self.store.get(f"scan:{code}")
+        return state["stocks"] if state and state["finished_at"] and state["day"] == day.isoformat() else None
 
     # ── after the close: daily bars -> setups ───────────────────────────────
     def _scan(self, market: Market) -> bool | None:

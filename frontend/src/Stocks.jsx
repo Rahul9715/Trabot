@@ -229,7 +229,9 @@ function SettingsForm({d,codes,save:send,busy}){
       {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
       <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>
         {Object.entries(d.strategies).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
-      <div className="config-field"><label>Watchlist<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>
+      <div className="config-field"><label>Stocks to check<select className="mode-select" value={f[c].universe} onChange={e=>set(c,'universe',e.target.value)}>
+        <option value="ALL">{c==='IN'?'All liquid NSE stocks (about 1,000)':'The 1,000 most traded US stocks'}</option><option value="LIST">Only my own list</option></select></label></div>
+      {f[c].universe==='LIST'&&<div className="config-field"><label>My list<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>}
     </fieldset>)}</div>
   </section>;
 }

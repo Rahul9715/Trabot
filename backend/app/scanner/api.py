@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .. import config
 from ..stocks import api as stocks_api
+from ..stocks.data import DataError
 from ..stocks.markets import MARKETS, CalendarError
 from ..stocks.runner import Runner
 from ..stocks.store import Store
@@ -20,6 +21,12 @@ router = APIRouter(prefix="/api/scanner", tags=["scanner"])
 _scanner: Scanner | None = None
 _runner: Runner | None = None
 _init = threading.Lock()
+
+def underlyings() -> dict[str, str]:
+    """Every NSE index and stock with listed options: symbol -> instrument key."""
+    feed = scanner().feeds["IN"]
+    return {s: u.key for s, u in sorted(feed.universe(MARKETS["IN"].local_date(scanner().clock())).underlyings.items())}
+
 
 NOT_OFFERED = [
     "US options and futures: Indian residents can't trade them through the remittance route.",
@@ -33,7 +40,7 @@ def scanner() -> Scanner:
     with _init:
         if _scanner is None:
             _scanner = Scanner(Store(config.SCANNER_DB_PATH),
-                               {"IN": IndiaFeed(config.UPSTOX_ANALYTICS_TOKEN),
+                               {"IN": IndiaFeed(api=stocks_api.desk().data["IN"]),
                                 "US": UsFeed(config.ALPACA_API_KEY_ID, config.ALPACA_API_SECRET_KEY)},
                                lambda: stocks_api.desk().fx_rate("US"))
         return _scanner
@@ -42,6 +49,7 @@ def scanner() -> Scanner:
 def start() -> None:
     global _runner
     if config.SCANNER_ENABLED:
+        stocks_api.desk().liquid = stocks_api.live_desk().liquid = lambda code, day: scanner().liquid(code, day)
         _runner = Runner(scanner())
         _runner.start()
 
@@ -118,6 +126,14 @@ class Switch(BaseModel):
 
 class Split(BaseModel):
     ratio: float = Field(gt=0)
+
+
+@router.get("/underlyings")
+def list_underlyings():
+    try:
+        return {"underlyings": list(underlyings())}
+    except DataError as e:
+        raise HTTPException(503, str(e))
 
 
 @router.post("/switch")

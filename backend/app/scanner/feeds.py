@@ -6,25 +6,18 @@ Missing data stays missing. No price is ever filled in.
 """
 from __future__ import annotations
 
-import gzip
-import json
 import re
-import threading
-import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Iterable
-from urllib.parse import quote as urlquote
 
 import httpx
 
-from ..stocks.backtest import clean
-from ..stocks.data import AlpacaUS, DataError, UpstoxIndia, _sane_book
+from ..stocks.data import AlpacaUS, DataError, UpstoxIndia, _sane_book, instrument_rows
 from ..stocks.markets import INDIA
 from ..stocks.strategies import Bar
 
 ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange"
-MIN_GAP = 0.14  # seconds between Upstox calls, below its limit of 500 a minute
 
 
 @dataclass(frozen=True)
@@ -54,10 +47,6 @@ class Universe:
     keys: dict[str, str]            # stock symbol -> instrument key
     shortable: frozenset[str] = frozenset()
     underlyings: dict[str, Underlying] = field(default_factory=dict)
-
-
-def _rows(raw: bytes) -> list[dict]:
-    return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
 
 
 def parse_india(rows: Iterable[dict], intraday: Iterable[dict]) -> Universe:
@@ -96,25 +85,20 @@ def _chunks(items, size: int):
 
 
 class IndiaFeed:
-    def __init__(self, token: str, transport: httpx.BaseTransport | None = None):
-        self.api = UpstoxIndia(token, transport)
+    def __init__(self, token: str = "", transport: httpx.BaseTransport | None = None, api: UpstoxIndia | None = None):
+        self.api = api or UpstoxIndia(token, transport)  # the stock desk's, so each price is fetched once
         self.configured = self.api.configured
         self._universe: Universe | None = None
         self._loaded: date | None = None
-        self._pace = threading.Lock()
-        self._last = 0.0
 
     def _get(self, url: str, params: dict | None = None) -> dict:
-        with self._pace:
-            time.sleep(max(0.0, self._last + MIN_GAP - time.monotonic()))
-            self._last = time.monotonic()
         return self.api.http.get(url, self.api._headers(), params).json()
 
     def universe(self, day: date) -> Universe:
         if self._loaded != day:
-            listed = _rows(self.api.http.get(f"{ASSETS}/NSE.json.gz").content)
+            listed = instrument_rows(self.api.http.get(f"{ASSETS}/NSE.json.gz").content)
             try:
-                intraday = _rows(self.api.http.get(f"{ASSETS}/NSE_MIS.json.gz").content)
+                intraday = list(instrument_rows(self.api.http.get(f"{ASSETS}/NSE_MIS.json.gz").content))
             except DataError:
                 intraday = []  # without the list, nothing counts as shortable
             self._universe, self._loaded = parse_india(listed, intraday), day
@@ -147,12 +131,7 @@ class IndiaFeed:
         return out
 
     def bars(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:
-        out = {}
-        for symbol, key in keys.items():
-            page = self._get(f"{self.api.BASE}/historical-candle/{urlquote(key, safe='')}/days/1/{end}/{start}")
-            out[symbol] = clean([Bar(date.fromisoformat(c[0][:10]), *map(float, c[1:6]))
-                                 for c in (page.get("data") or {}).get("candles", [])])
-        return out
+        return {symbol: self.api.history(key, start, end) for symbol, key in keys.items()}
 
     def chain(self, key: str, expiry: date) -> tuple[float | None, list[dict]]:
         """(underlying price, rows for rules.debit_spread)"""
@@ -179,7 +158,7 @@ class UsFeed:
 
     def universe(self, day: date) -> Universe:
         if self._loaded != day:
-            self._universe, self._loaded = parse_us(_rows(self.api.http.get(f"{ASSETS}/US.json.gz").content)), day
+            self._universe, self._loaded = parse_us(instrument_rows(self.api.http.get(f"{ASSETS}/US.json.gz").content)), day
         return self._universe
 
     def ticks(self, keys: Iterable[str]) -> dict[str, Tick]:

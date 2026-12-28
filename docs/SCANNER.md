@@ -9,8 +9,8 @@ broker client, and the real-money switches in the Stocks tab don't affect it.
 | Style | Instruments | Rule | Paper trading |
 |---|---|---|---|
 | Intraday | The liquid NSE stocks from the last scan | Break of the first 15 minutes' range in the 3 stocks with the most unusual volume, long or short. Closed by 15:10. | Allowed |
-| Held for days, India | The 500 most traded NSE stocks | 20-day high on heavy volume, or a sharp dip in an uptrend. Held for up to 15 sessions. | List only |
-| Held for days, US | The 500 most traded US stocks that Upstox offers | The same two rules | List only |
+| Held for days, India | Every NSE stock that trades ₹5 crore a day and costs ₹20 or more, about 1,000 | 20-day high on heavy volume, or a sharp dip in an uptrend. Held for up to 15 sessions. | List only |
+| Held for days, US | The 1,000 most traded US stocks that Upstox offers | The same two rules | List only |
 | Reviewed monthly, India | The 200 most traded NSE stocks | Twelve-month momentum. Holds the best 2, and keeps a stock while it ranks in the top 20. | Allowed |
 | Options, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Allowed |
 
@@ -18,6 +18,13 @@ Paper trading as a whole starts switched off. Turn it on in the tab.
 
 Not offered: US options and futures, which Indian residents can't trade through the remittance route, and US
 intraday trades, where costs and next-day settlement rule them out at this account size.
+
+"Every liquid stock" leaves out only thinly traded ones. In December 2026 about 1,000 of 3,500 NSE stocks passed,
+and they made up 98% of all trading by value. The rest can move a lot between two trades, so a stop or a small
+paper fill there would mean little.
+
+The Stocks tab checks the same list by default on paper, and the Options tab can analyse any NSE stock or index with
+options. Real money keeps its own short list unless you choose all stocks for it, which needs an authenticator code.
 
 ## Setup
 
@@ -53,6 +60,14 @@ Option margin is an estimate: the debit plus NSE's extreme loss margin on the so
 an index, 3.5% for a stock). A broker can ask for more. NSE contracts are worth about ₹15 lakh or more, so with
 ₹50,000 most stock-option spreads are refused, and the tab shows the reason for each one it priced.
 
+### Server load
+Tested with made-up data for 1,005 NSE stocks and 1,000 US stocks, with the Stocks tab scanning them too:
+- Memory peaked at about 150 MB, so it fits a 1 GB server. The instrument list is read in pieces, because loading it
+  whole needed over 200 MB.
+- One India evening took about 1,020 Upstox requests over 17 cycles, about 7 minutes. Upstox allows 2,000 in 30
+  minutes and 500 a minute. The scanner and the Stocks tab share prices, so nothing is fetched twice.
+- Prices come from ordinary requests of up to 250 stocks each, not a live stream, so stream limits don't apply.
+
 ## Test results
 
 All results are after costs. Reproduce them with `python -m scripts.scanner_backtest` from `backend/`; the data
@@ -72,6 +87,8 @@ The rules for days-long and stock-desk trades were written using prices up to Oc
 | Stock desk breakout, India | Nov 2022 to Dec 2026 | −36%, 56 trades | +55% (same 35 stocks) |
 
 R is the planned loss. The results for a single position don't compound.
+
+The days-long rules above were tested on the 500 most traded stocks, not 1,000.
 
 **Monthly momentum is a lead, not a proven edge.**
 - Its monthly lead over the fund has t = 0.93. About 2 is the usual bar.

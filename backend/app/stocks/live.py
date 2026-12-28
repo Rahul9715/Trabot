@@ -44,6 +44,7 @@ HOLDINGS_LAG = timedelta(minutes=15)   # a new purchase may not show in holdings
 
 class LiveDesk(Desk):
     book = "LIVE"
+    default_universe = "LIST"  # real money looks at every stock only if you choose that
 
     def __init__(self, store: Store, paper: Desk, broker: UpstoxBroker, allowed: bool,
                  max_order_inr: float, max_buys_per_day: int, **kwargs):
@@ -51,6 +52,7 @@ class LiveDesk(Desk):
         self.max_order_inr, self.max_buys_per_day = max_order_inr, max_buys_per_day
         super().__init__(store, paper.data, paper.fx, **kwargs)
         paper.traded_elsewhere = self.live_in
+        self.liquid = paper.liquid
 
     # ── the paper/real switches, one for each market ─────────────────────────
     def live_in(self, code: str) -> bool:
@@ -111,7 +113,7 @@ class LiveDesk(Desk):
             if self.store.get("settings") is None:
                 changes.update(limits.model_dump(exclude={"mode", *MARKETS}))
             if not self.store.get(f"limits:{code}"):  # the first time, start from this market's paper limits
-                changes[code] = limits.market(code).model_dump()
+                changes[code] = {**limits.market(code).model_dump(), "universe": "LIST"}
                 self.store.put(f"limits:{code}", True)
             changes[code] = {**changes.get(code, {}), "enabled": True}
             self.update_settings(changes)

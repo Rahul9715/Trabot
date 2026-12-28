@@ -3,6 +3,8 @@
 ## Unreleased: scanner for all instruments
 - Added a Scanner tab (`backend/app/scanner/`, `/api/scanner`) covering every liquid NSE and US stock and every NSE option underlying. It trades on paper only.
 - Styles: intraday, stocks held for days (list only, because they lost money in tests), monthly momentum, and option debit spreads. Each has its own paper account and limits.
+- The Stocks tab checks every liquid stock on paper, not a fixed list of 35. The Options tab can analyse any NSE stock or index with options.
+- Fits a 1 GB server: the instrument list is read in pieces, and the Stocks tab and scanner share prices.
 - Tested the rules, and the stock desk's, on recent prices they had never seen. The stock desk's two strategies lost to buy-and-hold in India; see `docs/SCANNER.md`.
 - The emergency kill switch halts the scanner too. `/api/health` reports `scanner_age_seconds`.
 

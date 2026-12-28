@@ -20,7 +20,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
@@ -41,6 +41,8 @@ QUOTE_MAX_AGE = timedelta(seconds=120)
 FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
 JUMP = 0.30                             # a bigger move than this looks like a split
+WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
+LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 
 
@@ -50,11 +52,13 @@ class DeskError(ValueError):
 
 class Desk:
     book = "PAPER"  # live.py overrides this, and how orders are executed
+    default_universe = "ALL"
 
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
         self.lock = threading.RLock()
         self.traded_elsewhere = lambda code: False  # live.py sets this, so a market is in one book at a time
+        self.liquid = None  # api.py sets this: (market, day) -> every liquid stock, or None if not ready yet
         self._next_scan: dict[str, datetime] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         problems = store.reconcile()
@@ -67,8 +71,10 @@ class Desk:
     # ── settings and controls ───────────────────────────────────────────────
     @property
     def settings(self) -> DeskSettings:
-        saved = self.store.get("settings")
-        return DeskSettings.model_validate(saved) if saved else DeskSettings()
+        saved = self.store.get("settings") or DeskSettings().model_dump()
+        for code in MARKETS:
+            saved[code]["universe"] = saved[code].get("universe") or self.default_universe
+        return DeskSettings.model_validate(saved)
 
     def update_settings(self, changes: dict) -> DeskSettings:
         with self.store.tx():
@@ -323,17 +329,43 @@ class Desk:
         if self.store.one("SELECT 1 FROM scans WHERE market=? AND session_day=?", market.code, done.day.isoformat()):
             return None
         self._next_scan[market.code] = now + SCAN_RETRY
-        self._scan(market, done)
+        symbols = self._symbols(market, done)
+        if symbols is None:
+            self._next_scan.pop(market.code)
+            return False
+        self._scan(market, done, symbols)
         self._next_scan.pop(market.code, None)
         return None
 
-    def _scan(self, market: Market, done: Session) -> None:
+    def _symbols(self, market: Market, done: Session) -> list[str] | None:
+        """The stocks to scan, or None to look again on the next cycle."""
+        code, cfg = market.code, self.settings.market(market.code)
+        if cfg.universe == "LIST":
+            return cfg.symbols
+        if not self.liquid:
+            raise DataError("The Scanner is off, so there is no list of all stocks. Choose your own list instead.")
+        symbols = self.liquid(code, done.day)
+        if symbols is None:
+            if self.clock() > done.close + SCAN_DELAY + LIST_WAIT:
+                raise DataError("Waiting for the Scanner to read every stock. Check the Scanner tab.")
+            return None
+        warm = getattr(self.data[code], "warm", None)
+        if warm:
+            held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
+            if warm([*held, *symbols], self._first_bar(done), done.day, WARM_BATCH):
+                return None
+        return symbols
+
+    @staticmethod
+    def _first_bar(done: Session) -> date:
+        return done.day - timedelta(days=int(max(s.warmup for s in STRATEGIES.values()) * 1.6) + 20)
+
+    def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
         code, cfg = market.code, self.settings.market(market.code)
         strategy = STRATEGIES[cfg.strategy]
         held = {p["symbol"]: p for p in self.store.all("SELECT * FROM positions WHERE market=?", code)}
-        wanted = list(dict.fromkeys([*held, *cfg.symbols]))
-        longest = max(s.warmup for s in STRATEGIES.values())
-        bars = self.data[code].daily_bars(wanted, done.day - timedelta(days=int(longest * 1.6) + 20), done.day)
+        wanted = list(dict.fromkeys([*held, *symbols]))
+        bars = self.data[code].daily_bars(wanted, self._first_bar(done), done.day)
         ready = {s: b for s, b in bars.items() if b and b[-1].day == done.day}
         late = [s for s in wanted if s not in ready]
         if any(s in late for s in held) or len(ready) < MIN_COVERAGE * len(wanted):
@@ -346,16 +378,16 @@ class Desk:
         with self.store.tx() as c:
             for sym, p in held.items():
                 self._update_position(c, market, p, ready[sym])
-            self._record_benchmark(c, code, [ready[s] for s in cfg.symbols if s in ready])
-            healthy, breadth = market_healthy([ready[s] for s in cfg.symbols if s in ready], strategy.trend_days)
+            self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
+            healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready], strategy.trend_days)
             found = []
             if healthy:
-                found = [(s, e) for s in cfg.symbols if s in ready and s not in held
+                found = [(s, e) for s in symbols if s in ready and s not in held
                          and (e := find_entry(ready[s], strategy))]
                 found.sort(key=lambda x: -x[1].score)
             outcome = self._propose(c, market, cfg, found, nxt)
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
-                "checked": len(ready), "no_data": late, "above_trend_pct": round(breadth * 100),
+                "checked": len(ready), "no_data": late[:20], "above_trend_pct": round(breadth * 100),
                 "healthy": healthy, "signals": len(found), **outcome})))
 
     def _record_benchmark(self, c, code: str, watchlist: list) -> None:

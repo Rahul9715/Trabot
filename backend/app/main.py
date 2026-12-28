@@ -400,18 +400,23 @@ class OptionsRequest(StrictModel):
 async def options_analyze(req: OptionsRequest):
     """Rank defined-risk options structures for a view. Analysis only — never places orders."""
     from . import options as opt
-    from .upstox import option_chain, option_expiries
+    from .upstox import INDEX_KEYS, option_chain, option_expiries
     chain, spot, lot, dte, expiry = req.chain, req.spot, req.lot_size, req.dte_days, req.expiry
     if chain is None:
         try:
-            exps, lot_api = await option_expiries(req.underlying)
+            key = req.underlying
+            if key.upper() not in INDEX_KEYS:
+                key = (await _asyncio.to_thread(scanner_api.underlyings)).get(key.upper())
+                if not key:
+                    raise RuntimeError(f"NSE has no options on {req.underlying}.")
+            exps, lot_api = await option_expiries(key)
             lot = lot or lot_api
             today = datetime.now(timezone.utc).date()
             if not expiry:
                 expiry = next((e for e in exps if (date.fromisoformat(e) - today).days >= 2), None)
             if not expiry:
                 raise RuntimeError("No usable expiry returned by Upstox.")
-            chain, spot = await option_chain(req.underlying, expiry)
+            chain, spot = await option_chain(key, expiry)
             dte = (date.fromisoformat(expiry) - today).days + 0.5
         except Exception as e:
             raise HTTPException(503, f"Option chain unavailable: {e}")

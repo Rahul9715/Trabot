@@ -26,6 +26,8 @@ In **approval** mode you approve each trade. In **automatic** mode the desk appr
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
 - **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
 
+**Stocks to check:** paper trading checks every liquid stock by default (about 1,000 in each market), using the list and prices the [Scanner](SCANNER.md) reads each evening. You can choose your own list of up to 100 instead. Real money starts with your own list.
+
 Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highest close. New trades need at least half the watchlist to be above its 200-day average.
 
 ## Default limits (₹50,000)
@@ -92,6 +94,11 @@ The same rules on prices they were not written with, after costs:
 | | Breakout | Nov 2022 to Dec 2026 | 56 | −36.5% | +54.7% |
 | US, 14 of the 35 watchlist stocks | Momentum | Mar 2018 to Dec 2026 | | +44% | +622% |
 | | Breakout | Mar 2018 to Dec 2026 | | +114% | +622% |
+
+| India, every liquid stock | Momentum | Nov 2022 to Dec 2026 | 57 | +19.9% | +46% (Nifty 50 fund) |
+| | Breakout | Nov 2022 to Dec 2026 | 67 | +17.6% | +46% (Nifty 50 fund) |
+
+Checking every liquid stock did better than the short list, but the difference could be chance (t = 0.6 for both), and it still trailed a Nifty 50 fund.
 
 Both strategies trailed simply holding in both markets. The watchlists were chosen recently, which flatters every column. The other 21 US stocks weren't in the data. Sources are in [SCANNER.md](SCANNER.md#data).
 
