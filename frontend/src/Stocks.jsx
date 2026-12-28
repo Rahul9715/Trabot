@@ -5,7 +5,7 @@ const signed=(n,cur)=>n==null?'—':(n<0?'−':'+')+money(n,cur);
 const tone=n=>n==null||Math.abs(n)<0.005?'':n<0?'red':'green-text';
 const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
 const CUR={IN:'INR',US:'USD'};
-const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
+const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',SENT:'Sent to Upstox',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
 const FIELDS=[
   ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹)',50],['daily_loss_limit','Daily loss limit (₹)',50],
   ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
@@ -16,40 +16,50 @@ export function StocksTab({call}){
   const [err,setErr]=useState('');
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
+  const [view,setView]=useState(null); // null follows whichever book is switched on
   const load=useCallback(async()=>{
-    try{setD(await call('/api/stocks/overview'));}catch(e){setErr(e.message);}
-  },[]);
+    try{setD(await call('/api/stocks/overview'+(view?`?book=${view}`:'')));}catch(e){setErr(e.message);}
+  },[view]);
   useEffect(()=>{load();const t=setInterval(load,4000);return()=>clearInterval(t)},[load]);
   async function act(path,body,done,method='POST'){
     setBusy(true);setErr('');setNote('');
-    try{await call('/api/stocks'+path,method,body??{});setNote(done);await load();return true;}
+    // Always name the book on screen, so a click can't land on the other one.
+    const url='/api/stocks'+path+(path.startsWith('/live/')?'':`?book=${d.mode}`);
+    try{await call(url,method,body??{});setNote(done);await load();return true;}
     catch(e){setErr(e.message);return false;}finally{setBusy(false)}
   }
   if(!d) return <section className="panel">{err?<div className="error">{err}</div>:<p className="muted">Loading the stock desk…</p>}</section>;
 
+  const real=d.mode==='LIVE',live=d.live;
+  const saveSettings=(changes,done)=>act(real?'/live/settings':'/settings',changes,done,'PATCH');
+  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.':'Open positions are still protected by their stops.';
+  // The real book lists only markets that have used real money.
+  const shown=d.markets.filter(m=>!real||live.markets[m.code].used);
   const auto=d.settings.mode==='AUTO';
-  const waiting=d.orders.filter(o=>o.status==='PROPOSED'||o.status==='APPROVED');
+  const waiting=d.orders.filter(o=>['PROPOSED','APPROVED','SENT'].includes(o.status));
   const past=d.orders.filter(o=>!waiting.includes(o));
   return <>
     {err&&<div className="error" role="alert">{err}</div>}
     {note&&<div className="notice" role="status">{note}</div>}
 
-    <section className="panel">
+    <LivePanel d={d} act={act} busy={busy} call={call} setErr={setErr} setView={setView}/>
+
+    <section className={'panel'+(real?' real-book':'')}>
       <div className="control-row">
         <div>
-          <b>Stock desk is {d.halted?'halted':d.on?'on':'off'}</b> <span className="pill green">Paper money</span>
-          <p className="muted">{d.halted?d.halted+'. Open positions are still protected by their stops.'
-            :!d.on?'Off means no new trades. Open positions are still protected by their stops.'
-            :auto?'Automatic: it places its own paper trades within your limits.'
+          <b>Stock desk is {d.halted?'halted':d.on?'on':'off'}</b> <span className={'pill '+(real?'red':'green')}>{real?'REAL MONEY':'Paper money'}</span>
+          <p className="muted">{d.halted?d.halted+'. '+stops
+            :!d.on?'Off means no new trades. '+stops
+            :auto?`Automatic: it places its own ${real?'REAL':'paper'} trades within your limits.`
             :'Approval: it suggests trades after each close, and you approve them.'}</p>
         </div>
         <div className="actions">
           <select className="mode-select stock-mode" aria-label="Trading mode" value={d.settings.mode} disabled={busy}
-            onChange={e=>act('/settings',{mode:e.target.value},e.target.value==='AUTO'?'Automatic mode is on.':'Approval mode is on.','PATCH')}>
+            onChange={e=>saveSettings({mode:e.target.value},e.target.value==='AUTO'?'Automatic mode is on.':'Approval mode is on.')}>
             <option value="SEMI">Approval: I approve each trade</option><option value="AUTO">Automatic: trade within my limits</option>
           </select>
-          {d.halted?<button disabled={busy} onClick={()=>act('/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
-            :<button className={d.on?'secondary':''} disabled={busy} onClick={()=>act('/switch',{on:!d.on},d.on?'Desk turned off.':'Desk turned on.')}>{d.on?'Turn off':'Turn on'}</button>}
+          {d.halted?<button disabled={busy} onClick={()=>act(real?'/live/halt/clear':'/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
+            :<button className={d.on?'secondary':''} disabled={busy||(!d.on&&real&&!live.active)} onClick={()=>act(real&&!d.on?'/live/switch-on':'/switch',{on:!d.on},d.on?'Desk turned off.':'Desk turned on.')}>{d.on?'Turn off':'Turn on'}</button>}
           {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Desk halted. Waiting trades were cancelled.')}>Halt now</button>}
         </div>
       </div>
@@ -57,7 +67,7 @@ export function StocksTab({call}){
         <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
     </section>
 
-    <div className="stock-markets">{d.markets.map(m=><MarketCard key={m.code} m={m} fx={d.fx}/>)}</div>
+    <div className="stock-markets">{shown.map(m=><MarketCard key={m.code} m={m} fx={d.fx} badge={real?'Real money':live.markets[m.code].active?'Now on real money: no new paper trades':''}/>)}</div>
 
     <section className="panel">
       <div className="panel-title"><span>Trades waiting ({waiting.length})</span></div>
@@ -68,8 +78,8 @@ export function StocksTab({call}){
         <td className="why">{o.rationale}</td><td>{o.qty}</td><td>{money(o.limit_price,CUR[o.market])}</td><td>{o.session_day}</td>
         <td>{STATUS[o.status]}{o.note&&<div className="muted small">{o.note}</div>}</td>
         <td><div className="actions">
-          {o.status==='PROPOSED'&&<button disabled={busy||!d.on} onClick={()=>act(`/orders/${o.id}/decision`,{approve:true},`${o.symbol} approved.`)}>Approve</button>}
-          <button className="secondary" disabled={busy} onClick={()=>act(`/orders/${o.id}/decision`,{approve:false},`${o.symbol} declined.`)}>Decline</button></div></td>
+          {o.status==='PROPOSED'&&<button disabled={busy||!d.on||(!real&&live.markets[o.market].active)} onClick={()=>act(`/orders/${o.id}/decision`,{approve:true},`${o.symbol} approved.`)}>Approve</button>}
+          <button className="secondary" disabled={busy||o.status==='SENT'} onClick={()=>act(`/orders/${o.id}/decision`,{approve:false},`${o.symbol} declined.`)}>Decline</button></div></td>
       </tr>)}</tbody></table></div>}
     </section>
 
@@ -81,7 +91,7 @@ export function StocksTab({call}){
         <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
         <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}</td>
         <td className={tone(pnl)}>{signed(pnl,c)}</td>
-        <td>{p.frozen?<SplitForm p={p} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
+        <td>{p.frozen?<SplitForm p={p} real={real} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
           :<button className="secondary" disabled={busy} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/close`,{},`${p.symbol} will be sold at the next live price.`)}>Sell</button>}</td>
       </tr>})}</tbody></table></div>}
     </section>
@@ -96,15 +106,15 @@ export function StocksTab({call}){
         <li key={o.id}>{o.session_day} {o.symbol}: {STATUS[o.status]}{o.note?`. ${o.note}`:''}</li>)}</ul></details>}
     </section>
 
-    <SettingsPanel d={d} act={act} busy={busy}/>
+    <SettingsPanel key={d.mode} d={d} save={saveSettings} busy={busy}/>
   </>;
 }
 
-function MarketCard({m,fx}){
+function MarketCard({m,fx,badge}){
   const a=m.account,c=a.currency,s=m.last_scan;
   return <section className="panel">
     <div className="panel-title"><span>{m.name}</span><span className={'pill '+(m.is_open?'green':'')}>{m.is_open?'Open':'Closed'}</span></div>
-    <p className="muted small">{m.is_open?`Closes ${when(m.closes_at)}`:`Opens ${when(m.opens_at)}`} your time{m.locked_today?' · Daily loss limit reached, no new trades today':''}</p>
+    <p className="muted small">{badge&&<b>{badge} · </b>}{m.is_open?`Closes ${when(m.closes_at)}`:`Opens ${when(m.opens_at)}`} your time{m.locked_today?' · Daily loss limit reached, no new trades today':''}</p>
     <div className="kv"><span>Value</span><b>{money(a.equity,c)}{c==='USD'&&a.equity_inr!=null&&<span className="muted small"> ({money(a.equity_inr)})</span>}</b></div>
     <div className="kv"><span>Total P&amp;L after costs</span><b className={tone(a.pnl)}>{signed(a.pnl,c)}</b></div>
     <div className="kv"><span>P&amp;L since last close</span><b className={tone(m.day_pnl)}>{signed(m.day_pnl,c)}</b></div>
@@ -115,30 +125,103 @@ function MarketCard({m,fx}){
   </section>;
 }
 
-function SplitForm({p,act,busy}){
+function SplitForm({p,real,act,busy}){
   const [ratio,setRatio]=useState('');
   return <div className="split-form"><p className="small red">{p.frozen}</p>
     <label className="small">New shares for each old share (1 = no split) <input type="number" min="0.01" step="any" value={ratio} onChange={e=>setRatio(e.target.value)}/></label>
-    <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/split`,{ratio:Number(ratio)},`${p.symbol} is active again.`)}>Confirm</button></div>;
+    <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`${real?'/live':''}/positions/${p.market}/${encodeURIComponent(p.symbol)}/split`,{ratio:Number(ratio)},`${p.symbol} is active again.`)}>Confirm</button></div>;
 }
 
-function SettingsPanel({d,act,busy}){
+const NAMES={IN:'India',US:'United States'};
+
+function LivePanel({d,act,busy,call,setErr,setView}){
+  const [asking,setAsking]=useState(null); // market waiting for confirmation
+  const [typed,setTyped]=useState('');
+  const live=d.live,real=d.mode==='LIVE';
+  const close=()=>{setAsking(null);setTyped('')};
+  async function toPaper(c){if(await act(`/live/off?market=${c}`,{},`${NAMES[c]} is back on paper. No new real trades there. Any real positions keep their stops.`))setView(null);}
+  async function toReal(c){if(await act('/live/on',{market:c,confirm:typed},`${NAMES[c]} now uses REAL money, in approval mode.`)){close();setView('LIVE');}}
+  async function login(){
+    // Open the tab during the click, or the browser blocks it as a pop-up.
+    const tab=window.open('','_blank');
+    try{
+      const r=await call('/api/broker/upstox/login');
+      if(tab){tab.opener=null;tab.location=r.authorization_url;}else window.location=r.authorization_url;
+    }catch(e){tab?.close();setErr(e.message);}
+  }
+  const open=live.broker_orders.filter(o=>o.status==='SENDING'||o.status==='WORKING');
+  const held=Object.values(live.markets).some(m=>m.positions>0);
+  return <section className="panel">
+    <div className="control-row">
+      <div>
+        <b>Paper or real money</b>
+        <p className="muted small">{live.login_until?`Upstox login is good until ${when(live.login_until)} your time.`
+          :'Real money needs an Upstox login. It ends at 3:30 AM India time every day.'}</p>
+        {!real&&live.alerts>0&&<p className="red small">The real-money desk has {live.alerts} problem{live.alerts===1?'':'s'}.</p>}
+      </div>
+      <div className="actions">
+        <button className="secondary" disabled={busy} onClick={login}>Log in to Upstox</button>
+        {(live.active||held||live.broker_orders.length>0||live.halted)&&
+          <button className="secondary" onClick={()=>setView(real?'PAPER':'LIVE')}>{real?'Show paper trades':'Show real trades'}</button>}
+      </div>
+    </div>
+    {Object.entries(live.markets).map(([c,m])=><div className="money-row" key={c}>
+      <div className="control-row">
+        <b>{NAMES[c]}</b>
+        <div className="exec-switch" role="group" aria-label={`${NAMES[c]} money`}>
+          <button className={'exec-btn'+(m.active?'':' active')} aria-pressed={!m.active} disabled={busy} onClick={()=>m.active?toPaper(c):close()}>Paper money</button>
+          <button className={'exec-btn exec-btn-live'+(m.active?' active':'')} aria-pressed={m.active} disabled={busy} onClick={()=>{if(!m.active){setTyped('');setAsking(c)}}}>Real money</button>
+        </div>
+      </div>
+      {!m.active&&m.positions>0&&<p className="red small">You still hold {m.positions} real position{m.positions===1?'':'s'} here. {live.allowed&&live.login_until?'Stops are still running.':'Stops are NOT running.'}</p>}
+      {asking===c&&!m.active&&(live.blockers.length>0?<><p className="small">Before you can switch {NAMES[c]}:</p><ul className="small">{live.blockers.map(b=><li key={b}>{b}</li>)}</ul></>:<>
+        <p className="small">Trabot will send real {NAMES[c]} orders to your Upstox account. You can lose this money, and neither strategy beat simply holding the same stocks in the backtests.
+          The real-money desk goes to approval mode{m.used?'':', with your paper limits for this market'}. One buy can't exceed {money(live.max_order_inr)}, with at most {live.max_buys_per_day} buys in 24 hours across both markets.</p>
+        <label className="small">Type REAL MONEY to confirm <input value={typed} onChange={e=>setTyped(e.target.value)}/></label>{' '}
+        <button className="danger" disabled={busy||typed!=='REAL MONEY'} onClick={()=>toReal(c)}>Use real money for {NAMES[c]}</button>{' '}
+        <button className="secondary" onClick={close}>Cancel</button></>)}
+    </div>)}
+    {real&&live.broker_orders.length>0&&<details className="sources" open={open.length>0}><summary>Orders sent to Upstox ({live.broker_orders.length})</summary>
+      <ul className="small">{live.broker_orders.map(o=><li key={o.id}>{when(o.created_at)}: {o.side==='BUY'?'Buy':'Sell'} {o.qty} {o.symbol}{o.limit_price?` at up to ${money(o.limit_price,CUR[o.market])}`:' at market price'}. {
+        o.status==='DONE'?`Filled ${o.filled_qty} at ${money(o.average_price,CUR[o.market])}`:o.status==='FAILED'?`Not filled. ${o.message}`:o.status==='WORKING'?'Open at Upstox':'Checking with Upstox'}
+        {o.needs_input&&<OutcomeForm label="Quantity filled (0 if none)" busy={busy} zero
+          save={(filled,price)=>act((`/live/orders/${o.id}/outcome`),{filled,price},'Recorded.')}/>}</li>)}</ul></details>}
+    {real&&d.alerts.filter(a=>a.code.startsWith('shares:')).map(a=>{const s=a.code.slice(7);return <div key={a.market+s} className="split-form"><p className="small red">{a.message}</p>
+      <OutcomeForm label={`${s} shares you sold`} busy={busy} save={(filled,price)=>act((`/live/positions/${a.market}/${encodeURIComponent(s)}/sold`),{filled,price},'Sale recorded.')}/></div>})}
+  </section>;
+}
+
+function OutcomeForm({label,save,busy,zero}){
+  const [qty,setQty]=useState(''),[price,setPrice]=useState('');
+  const none=zero&&qty!==''&&Number(qty)===0;
+  return <div className="split-form"><label className="small">{label} <input type="number" min="0" step="any" value={qty} onChange={e=>setQty(e.target.value)}/></label>
+    <label className="small">Average price <input type="number" min="0" step="any" value={price} disabled={none} onChange={e=>setPrice(e.target.value)}/></label>
+    <button disabled={busy||!(none||(Number(qty)>0&&Number(price)>0))} onClick={()=>save(Number(qty),none?0:Number(price))}>Record</button></div>;
+}
+
+function SettingsPanel(props){
+  const {d}=props,codes=Object.keys(d.live.markets).filter(c=>d.mode!=='LIVE'||d.live.markets[c].used);
+  // A market that joins the real book brings its own limits, so the form starts again.
+  return codes.length>0?<SettingsForm key={codes.join()} {...props} codes={codes}/>:null;
+}
+
+function SettingsForm({d,codes,save:send,busy}){
   const fresh=()=>JSON.parse(JSON.stringify(d.settings));
   const [f,setF]=useState(fresh);
   const set=(code,k,v)=>setF(p=>code?({...p,[code]:{...p[code],[k]:v}}):({...p,[k]:v}));
   async function save(){
     const market=c=>({...f[c],...Object.fromEntries(FIELDS.map(([k])=>[k,Number(f[c][k])])),
       symbols:Array.isArray(f[c].symbols)?f[c].symbols:f[c].symbols.split(/[\s,]+/).filter(Boolean)});
-    await act('/settings',{max_drawdown:Number(f.max_drawdown),max_cost_to_risk:Number(f.max_cost_to_risk),IN:market('IN'),US:market('US')},'Settings saved.','PATCH');
+    await send({max_drawdown:Number(f.max_drawdown),max_cost_to_risk:Number(f.max_cost_to_risk),...Object.fromEntries(codes.map(c=>[c,market(c)]))},'Settings saved.');
   }
   const field=(label,value,onChange,step)=><div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} onChange={e=>onChange(e.target.value)}/></label></div>;
   return <section className="panel">
-    <div className="panel-title"><span>Limits and watchlists</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
+    <div className="panel-title"><span>{d.mode==='LIVE'?'Real-money limits and watchlists':'Limits and watchlists'}</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
     <div className="config-grid">
       {field('Halt everything after losing this much from the peak (₹)',f.max_drawdown,v=>set(null,'max_drawdown',v),500)}
       {field('Skip a trade if costs exceed this share of its risk (0.25 = 25%)',f.max_cost_to_risk,v=>set(null,'max_cost_to_risk',v),0.05)}
     </div>
-    <div className="stock-markets">{['IN','US'].map(c=><fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
+    <div className="stock-markets">{codes.map(c=><fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
       <label className="toggle-row"><input type="checkbox" checked={f[c].enabled} onChange={e=>set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
       {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
       <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>

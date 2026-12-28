@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: real orders for the stock desk
+- The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
+- Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
+- The Upstox login page no longer shows the access token. It is saved in a private file on the server.
+- Removed the old "Real money" pop-up, which only changed a label. The header now shows the stock desk's real state.
+- Limits reject Infinity and NaN.
+
 ## Unreleased: stock desk for India and the US
 - Added a paper desk for NSE and US stocks (`backend/app/stocks/`, Stocks tab, `/api/stocks`): daily momentum and breakout signals, approval or automatic mode, trailing stops, and per-market limits.
 - Orders, fills, cash and positions survive a restart and are checked against the fill history on start.

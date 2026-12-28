@@ -180,3 +180,6 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .stock-fieldset .mode-select{min-width:0;width:100%}
 .split-form{display:grid;gap:8px;max-width:320px}.split-form input{width:80px}
 @media(max-width:850px){.stock-markets{grid-template-columns:1fr}}
+.pill.red{background:#3b1518;border-color:#7a2530;color:#ff9ea5}.real-book{border-color:#9f303d}
+:root[data-theme="light"] .pill.red{background:#fff0f1;border-color:#f5b8bc;color:#9b1c2a}
+.money-row{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}

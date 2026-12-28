@@ -3,7 +3,7 @@ import secrets
 import time
 from datetime import datetime, timezone, date, timedelta
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import Field
 from .schemas import (Approval, Signal, ResearchRequest, ConfigPatch, BotModeUpdate,
                       ExecutionModeUpdate, SessionApprovalRequest, StrategyConfigPatch,
@@ -150,7 +150,7 @@ def health():
 def status():
     state.reset_daily_counters_if_needed()
     return {
-        "mode": "paper", "live_orders_enabled": False,
+        "mode": "paper", "live_orders_enabled": bool(stocks_api.live_markets()), "live_markets": stocks_api.live_markets(),  # mode is the intraday engine
         "feed_connected": state.connected, "last_feed_at": state.last_feed_at,
         "ai_configured": bool(llm.provider()), "broker": "Upstox integration target",
         "kill_switch": state.kill_switch, "bot_enabled": state.bot_enabled,
@@ -242,8 +242,8 @@ def set_execution_mode(m: ExecutionModeUpdate, request: Request):
     if m.mode == "LIVE_SELECTED":
         auth.require_recent_mfa(request)
         state.execution_mode = "LIVE_SELECTED"
-        record_event("EXECUTION_MODE_SET", {"mode": "LIVE_SELECTED", "note": "Live orders remain HTTP 501"})
-        return {"execution_mode": "LIVE_SELECTED", "note": "Live order endpoint remains HTTP 501 in this development build."}
+        record_event("EXECUTION_MODE_SET", {"mode": "LIVE_SELECTED", "note": "Label only: this engine has no real orders"})
+        return {"execution_mode": "LIVE_SELECTED", "note": "This engine stays on paper. Real orders are in the Stocks tab."}
     state.execution_mode = "PAPER"
     record_event("EXECUTION_MODE_SET", {"mode": "PAPER"})
     return {"execution_mode": "PAPER"}
@@ -730,10 +730,12 @@ async def upstox_callback(request: Request, code: str, state_value: str = None, 
         raise HTTPException(400,"Invalid or expired OAuth state.")
     try:
         result=await upstox.exchange_code(code)
-        return {"message":"OAuth exchange successful. Store token locally in a secret store; do not share it in chat.",
-                "access_token":result.get("access_token"),"user_id":result.get("user_id")}
-    except Exception as e:
-        raise HTTPException(400,str(e))
+        stocks_api.save_broker_login(result.get("access_token"))
+    except Exception:
+        raise HTTPException(400,"The Upstox login failed. Go back to Trabot and try again.")
+    # The token is stored on the server and never shown or returned.
+    return HTMLResponse("<!doctype html><meta name=viewport content='width=device-width'><title>Trabot</title>"
+                        "<p>Upstox is connected until 3:30 AM India time. You can close this page and go back to Trabot.</p>")
 
 @app.post("/api/orders/upstox-sandbox")
 async def upstox_sandbox_order(s: Signal):
@@ -771,7 +773,7 @@ async def upstox_sandbox_order(s: Signal):
 async def live_order(s: Signal):
     if not LIVE_TRADING_ENABLED or not LIVE_TRADING_ACK or UPSTOX_MODE != "live":
         raise HTTPException(403,"Live execution disabled. Complete broker onboarding, compliance and explicit local activation.")
-    raise HTTPException(501,"Live order execution remains deliberately unimplemented in this development build.")
+    raise HTTPException(501,"This engine can't place real orders. Only the stock desk can, from the Stocks tab.")
 
 app.include_router(auth.router)
 # Added last so it runs first: nothing above is reached without a session.
