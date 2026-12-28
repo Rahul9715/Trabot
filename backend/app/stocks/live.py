@@ -44,6 +44,7 @@ HOLDINGS_LAG = timedelta(minutes=15)   # a new purchase may not show in holdings
 
 class LiveDesk(Desk):
     book = "LIVE"
+    runs_tryouts = False       # the paper desk keeps the record that both books choose by
     default_universe = "LIST"  # real money looks at every stock only if you choose that
 
     def __init__(self, store: Store, paper: Desk, broker: UpstoxBroker, allowed: bool,
@@ -53,6 +54,13 @@ class LiveDesk(Desk):
         super().__init__(store, paper.data, paper.fx, **kwargs)
         paper.traded_elsewhere = self.live_in
         self.liquid = paper.liquid
+
+    def choice(self, code: str, month: str) -> dict:
+        """The paper desk's choice. It decides which signals are used, and never whether real money is on."""
+        return self.paper.choice(code, month)
+
+    def choice_view(self, code: str) -> dict:
+        return self.paper.choice_view(code)
 
     # ── the paper/real switches, one for each market ─────────────────────────
     def live_in(self, code: str) -> bool:

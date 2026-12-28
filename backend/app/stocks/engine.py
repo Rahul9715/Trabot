@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
+from . import selector, tryouts
 from .data import DataError, Quote
 from .markets import MARKETS, CalendarError, Market, Session
 from .settings import DeskSettings
@@ -54,6 +55,7 @@ class DeskError(ValueError):
 class Desk:
     book = "PAPER"  # live.py overrides this, and how orders are executed
     default_universe = "ALL"
+    runs_tryouts = True
 
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
@@ -62,6 +64,14 @@ class Desk:
         self.liquid = None  # api.py sets this: (market, day) -> every liquid stock, or None if not ready yet
         self._next_scan: dict[str, datetime] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
+        saved = store.get("settings")
+        if self.book == "PAPER" and saved and not store.get("auto_strategy"):
+            # Settings saved before automatic choice existed. On paper it replaces the old pick once.
+            for code in MARKETS:
+                saved[code]["strategy"] = "AUTO"
+            store.put("settings", saved)
+        if self.book == "PAPER":
+            store.put("auto_strategy", True)
         problems = store.reconcile()
         if problems:
             self.halt("Saved positions don't match the fill history: " + "; ".join(problems))
@@ -355,7 +365,7 @@ class Desk:
         warm = getattr(self.data[code], "warm", None)
         if warm:
             held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
-            if warm([*held, *symbols], self._first_bar(done), done.day, WARM_BATCH):
+            if warm([*held, *self._tried(code), *symbols], self._first_bar(done), done.day, WARM_BATCH):
                 return None
         return symbols
 
@@ -363,13 +373,64 @@ class Desk:
     def _first_bar(done: Session):
         return done.day - timedelta(days=int(max(s.warmup for s in STRATEGIES.values()) * 1.6) + 20)
 
+    # ── automatic strategy choice: try-outs -> records -> one strategy or cash ──
+    def _tryout(self, code: str, name: str) -> tryouts.Tryout:
+        return tryouts.Tryout(code, name, self.store.get(f"tryout:{code}:{name}"))
+
+    def _tried(self, code: str) -> list[str]:
+        """Stocks the try-outs still need prices for."""
+        return [s for name in STRATEGIES for s in self._tryout(code, name).symbols]
+
+    def _run_tryouts(self, market: Market, done: Session, bars: dict, signals: dict) -> None:
+        """Move each try-out on to this session. They use every liquid stock, so they pause while you use your own list."""
+        for name in STRATEGIES:
+            t = self._tryout(market.code, name)
+            day = market.next_session(datetime.fromisoformat(t.s["day"]).date()).day if t.s["day"] else done.day
+            while day < done.day:  # evenings the server missed: exits are caught up, but entries are not made in hindsight
+                t.step(day, lambda s: [b for b in bars.get(s) or [] if b.day <= day], [])
+                day = market.next_session(day).day
+            t.step(done.day, bars.get, signals[name])
+            self.store.put(f"tryout:{market.code}:{name}", t.s)
+
+    def choice(self, code: str, month: str) -> dict:
+        """The strategy for new trades in a month. Decided once, from the months before it, and then kept."""
+        saved = self.store.get(f"choice:{code}")
+        if saved and saved["month"] == month:
+            return saved
+        past = selector.shipped().get(code, {}).get("strategies", {})
+        return selector.choose(code, {name: tryouts.record(past.get(name, {}), self.store.get(f"tryout:{code}:{name}"))
+                                      for name in STRATEGIES}, month)
+
+    def choice_view(self, code: str) -> dict:
+        """The current choice, the record behind it and what each try-out holds, for the dashboard."""
+        market = MARKETS[code]
+        nxt = market.next_session(market.last_completed(self.clock()).day).day
+        held = {}
+        for name in STRATEGIES:
+            t = self.store.get(f"tryout:{code}:{name}") or {}
+            held[name] = {"open": len(t.get("held", {})), "day": t.get("day")}
+        return {**self.choice(code, nxt.isoformat()[:7]), "tryouts": held}
+
+    def _choose(self, code: str, month: str) -> str | None:
+        new, saved = self.choice(code, month), self.store.get(f"choice:{code}")
+        if new != saved:
+            try:
+                self._event("STOCKS_STRATEGY_CHOSEN", {"market": code, **new})
+            except Exception:  # no ledger, no new trades; stops must still be updated
+                log.exception("The strategy choice could not be written to the audit ledger")
+                self.store.alert(code, "audit", "The strategy choice was not written to the audit ledger, so no new "
+                                                "trades were proposed", "ERROR")
+                return None
+            self.store.put(f"choice:{code}", new)
+        return new["strategy"]
+
     def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
         code, cfg = market.code, self.settings.market(market.code)
-        strategy = STRATEGIES[cfg.strategy]
         held = {p["symbol"]: p for p in self.store.all("SELECT * FROM positions WHERE market=?", code)}
+        tried = self._tried(code) if cfg.universe == "ALL" and self.runs_tryouts else []
         wanted = list(dict.fromkeys([*held, *symbols]))
-        bars = self.data[code].daily_bars(wanted, self._first_bar(done), done.day)
-        ready = {s: b for s, b in bars.items() if b and b[-1].day == done.day}
+        bars = self.data[code].daily_bars(list(dict.fromkeys([*wanted, *tried])), self._first_bar(done), done.day)
+        ready = {s: bars[s] for s in wanted if bars.get(s) and bars[s][-1].day == done.day}
         late = [s for s in wanted if s not in ready]
         # A stock with no price for the session before either is probably suspended or delisted. Waiting for it would
         # stop the trailing stops and exits of every other position.
@@ -389,21 +450,27 @@ class Desk:
         if self.fx_rate(code) is None:
             raise DataError("Waiting for a USD/INR rate")
         nxt = market.next_session(done.day)
+        trying = self.runs_tryouts and cfg.universe == "ALL"
+        healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready])
+        # Worked out before the transaction, which would keep the halt button waiting.
+        signals: dict[str, list] = {n: [] for n in STRATEGIES}
+        for n in STRATEGIES if healthy and (trying or cfg.strategy == "AUTO") else [cfg.strategy] if healthy else []:
+            signals[n] = sorted(((s, e) for s in symbols if s in ready and (e := find_entry(ready[s], STRATEGIES[n]))),
+                                key=lambda x: -x[1].score)
         with self.store.tx() as c:
             for sym, p in held.items():
                 if sym in ready:
                     self._update_position(c, market, p, ready[sym])
             self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
-            healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready], strategy.trend_days)
-            found = []
-            if healthy:
-                found = [(s, e) for s in symbols if s in ready and s not in held
-                         and (e := find_entry(ready[s], strategy))]
-                found.sort(key=lambda x: -x[1].score)
-            outcome = self._propose(c, market, cfg, found, nxt)
+            if trying:
+                self._run_tryouts(market, done, bars, signals)
+            name = self._choose(code, nxt.day.isoformat()[:7]) if cfg.strategy == "AUTO" else cfg.strategy
+            found = [(s, e) for s, e in signals[name] if s not in held] if name else []
+            outcome = self._propose(c, market, cfg, found, nxt) if name else {
+                "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
                 "checked": len(ready), "no_data": late[:20], "above_trend_pct": round(breadth * 100),
-                "healthy": healthy, "signals": len(found), **outcome})))
+                "healthy": healthy, "signals": len(found), "strategy": name, **outcome})))
 
     def _record_benchmark(self, c, code: str, watchlist: list) -> None:
         """Save each session's average watchlist return, so score.py can compare the desk with holding."""

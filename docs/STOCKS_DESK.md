@@ -26,6 +26,8 @@ In **approval** mode you approve each trade. In **automatic** mode the desk appr
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
 - **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
 
+**Which strategy:** by default Trabot chooses one for each market once a month, or stays in cash when neither has a good enough record. See [STRATEGY_SELECTION.md](STRATEGY_SELECTION.md).
+
 **Stocks to check:** paper trading checks every liquid stock by default (about 1,000 in each market), using the list and prices the [Scanner](SCANNER.md) reads each evening. You can choose your own list of up to 100 instead. Real money starts with your own list.
 
 Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highest close. New trades need at least half the watchlist to be above its 200-day average.

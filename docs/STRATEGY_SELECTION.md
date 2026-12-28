@@ -1,0 +1,75 @@
+# Automatic strategy choice
+
+The Stocks tab can choose its own strategy for each market: Momentum, Breakout, or **cash**, which means no new
+trades. This is the default on paper. The code is `backend/app/stocks/selector.py` and `tryouts.py`.
+
+**It does not find an edge, because the strategies have none to find.** What it does is keep the money out of
+strategies that haven't earned a place. Going by the record up to December 2026, both markets start in cash.
+
+## How it works
+
+1. **Try-outs.** Each strategy has a pretend account in each market that follows all its signals every day, whether
+   or not it is chosen. It holds up to 10 positions of a fixed size, so one lucky trade doesn't decide the result.
+   Charges and slippage are included. Try-outs never place orders, on paper or for real.
+2. **Record.** Trabot ships with five years of monthly try-out results from past prices (`tryout_record.json`). The
+   server adds its own results to it from the first evening on.
+3. **Choice.** On the last evening of a month, a strategy qualifies for the next month if, over the 36 months before:
+   - all 36 months are on record, with at least 20 closed trades, and
+   - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least one standard error.
+
+   The strongest one that qualifies is used all month. If none does, the desk stays in cash.
+
+The choice and its reasons are written to the audit ledger and shown on the Stocks tab. No ledger, no new trades.
+
+### What it can't do
+- It can't switch a market between paper and real money, change a limit, or place an order.
+- It doesn't close positions. A position keeps the exit rules of the strategy that opened it.
+- Real money uses the same choice only if you set its strategy to Automatic. Changing that needs an authenticator code.
+- It doesn't cover the Scanner, where every style already runs side by side in its own paper account.
+- The try-outs need "All liquid stocks" and the Scanner. With your own list they pause, the record goes out of date,
+  and the choice becomes cash.
+
+## Test results
+
+After costs, with the desk's default money and limits (₹25,000 and 2 positions in India, $263 and 1 position in the
+US), on every stock that was liquid on the day. The choice for a month only used earlier months.
+
+| | India, 2014 to Oct 2022 | India, Nov 2022 to Dec 2026 | US, 2014 to Feb 2018 | US, Mar 2018 to Dec 2026 |
+|---|---|---|---|---|
+| **Automatic** | 0%, always cash | 0%, always cash | 0%, always cash | −12%, 3 trades |
+| Always Momentum | +77% | +37% | −76% | −65% |
+| Always Breakout | −11% | +44% | −19% | −3% |
+| Random choice each month, median of 100 | +28% | +15% | −61% | −52% |
+| Nifty 50 fund | +208% | +46% | | |
+
+- **India:** cash made nothing while both strategies made money, so the choice cost something here. They still trailed
+  a Nifty 50 fund, with falls of up to 64%.
+- **US:** it avoided most of the heavy losses of Momentum and of a random choice. Always Breakout still did better.
+- Cash earns 0% in this table. A real deposit would earn interest.
+- These single-account results swing widely. Breakout made +44% here and lost 18% in a nearly identical run, while its
+  10-position try-out lost 24%. That is why the choice uses try-outs.
+
+### Other versions
+Six other settings were tried, to see how much the result depends on them. The rule was not changed because of them.
+
+| Record, lead needed (standard errors) | India, Nov 2022 on | US, Mar 2018 on |
+|---|---|---|
+| **36 months, 1.0 (used)** | 0% | −12% |
+| 36 months, 0 | +43% | −7% |
+| 36 months, 0.5 | −12% | +14% |
+| 36 months, 1.65 | 0% | 0% |
+| 12 months, 1.0 | −11% | −16% |
+| 24 months, 1.0 | 0% | −2% |
+| 60 months, 1.0 | 0% | 0% |
+
+In the Scanner's monthly momentum, months that followed a qualifying record returned 0.9% on average, against 1.7%
+for all months. A good recent record did not predict a good next month.
+
+### Limits of this test
+- An earlier draft used one small account as the record. It was replaced because the account shrank until costs
+  blocked every trade. That was before the numbers above, but on the same prices.
+- The later periods had already been used to test the strategies, so they are not fresh.
+- The US data is third-party and may include some funds. No US fund was available to compare with.
+- The India data drops stocks a year after they are delisted, which flatters older results.
+
+Reproduce it with `python -m scripts.selector_backtest` from `backend/`. Data sources are in [SCANNER.md](SCANNER.md).
