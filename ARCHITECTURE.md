@@ -21,3 +21,7 @@ Live execution is intentionally gated. Prior to enabling it, broker-specific com
 - Daily loss lock has its own state and reset baseline; it is distinct from the emergency kill switch.
 - Dashboard supports light/dark theme and exposes candidate decisions plus recent audit events.
 - Audit ledger persistence is not equivalent to durable trading-state recovery. Full event-sourced replay, external hash anchoring and production hardening remain outstanding.
+
+## Stock desk (`backend/app/stocks/`)
+
+A self-contained paper desk for Indian and US stocks, separate from the intraday engine's in-memory state. It has its own durable SQLite database, background runner and `/api/stocks` routes. The dashboard's emergency kill switch halts it too. See [docs/STOCKS_DESK.md](docs/STOCKS_DESK.md).

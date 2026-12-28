@@ -20,6 +20,10 @@
 
 The v2.0 development baseline includes a FastAPI backend, React/Vite frontend, SQLite append-only audit ledger with SHA-256 hash chain, candidate review fields, paper-trade suggested-versus-actual values, daily-loss reset controls, and light/dark dashboard theme.
 
+## Stock desk (Indian and US stocks)
+
+The **Stocks** tab paper-trades NSE and US stocks from daily signals, with its own saved positions, limits and restart recovery. It needs free read-only price keys in `backend/.env`. Setup, design and backtest results are in [docs/STOCKS_DESK.md](docs/STOCKS_DESK.md).
+
 ## Local setup
 
 Backend (Python 3.10+):

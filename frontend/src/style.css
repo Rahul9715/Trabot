@@ -163,3 +163,20 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .research-output{max-height:520px;overflow:auto}
 @media(max-width:850px){h1{font-size:26px}.metric strong{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Stock desk */
+.stock-markets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:16px 0}
+.stock-markets .panel{margin:0}
+.stock-mode{min-width:0;max-width:100%}
+.stock-alerts{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px;font-size:13px}
+.stock-alerts li{padding:10px 12px;border-radius:8px;background:#3b2b12;color:#ffd18a}
+.stock-alerts li.bad{background:#3b1518;color:#ffb3b8}
+:root[data-theme="light"] .stock-alerts li{background:#fff4dc;color:#805400}
+:root[data-theme="light"] .stock-alerts li.bad{background:#fff0f1;color:#9b1c2a}
+.table-wrap{overflow-x:auto}.why{min-width:240px;max-width:380px;font-size:12px;line-height:1.5}
+.stock-fieldset{border:1px solid var(--border);border-radius:10px;padding:14px;display:grid;gap:12px;min-width:0}
+.stock-fieldset legend{font-weight:600;padding:0 6px}
+.stock-fieldset .config-field label,.config-grid .config-field>label{display:grid;gap:6px}
+.stock-fieldset .mode-select{min-width:0;width:100%}
+.split-form{display:grid;gap:8px;max-width:320px}.split-form input{width:80px}
+@media(max-width:850px){.stock-markets{grid-template-columns:1fr}}

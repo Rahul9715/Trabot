@@ -36,3 +36,11 @@ SEARXNG_CACHE_SECONDS = int(os.getenv("SEARXNG_CACHE_SECONDS", "300"))
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "")
 NVIDIA_BASE_URL = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
 NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
+
+# ── Stock desk (app/stocks): paper trading for Indian and US stocks ──
+# Read-only market data credentials. None of them is used to place an order.
+UPSTOX_ANALYTICS_TOKEN = os.getenv("UPSTOX_ANALYTICS_TOKEN", "") or UPSTOX_ACCESS_TOKEN
+ALPACA_API_KEY_ID = os.getenv("ALPACA_API_KEY_ID", "")
+ALPACA_API_SECRET_KEY = os.getenv("ALPACA_API_SECRET_KEY", "")
+STOCKS_DB_PATH = os.getenv("STOCKS_DB_PATH", "./data/stocks.db")
+STOCKS_ENGINE_ENABLED = os.getenv("STOCKS_ENGINE_ENABLED", "true").lower() == "true"

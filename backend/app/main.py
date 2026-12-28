@@ -16,6 +16,7 @@ from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
+from .stocks import api as stocks_api
 
 from contextlib import asynccontextmanager
 import asyncio as _asyncio
@@ -31,11 +32,14 @@ async def _lifespan(app):
                 pass
             await _asyncio.sleep(1)
     task = _asyncio.create_task(_loop())
+    stocks_api.start()
     yield
     task.cancel()
+    await _asyncio.to_thread(stocks_api.stop)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan)
 init_audit()
+app.include_router(stocks_api.router)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 upstox = UpstoxClient()
 oauth_states = set()
@@ -89,7 +93,7 @@ def readiness():
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
-                   "/api/strategy/config", "/api/approval"}
+                   "/api/strategy/config", "/api/approval", "/api/stocks/overview"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path
@@ -217,7 +221,10 @@ def set_execution_mode(m: ExecutionModeUpdate):
 def kill():
     state.kill_switch = True
     state.autonomous_mode = False
-    record_event("EMERGENCY_KILL_SWITCH", {"reason": "user_action"})
+    try:
+        stocks_api.emergency_halt()
+    finally:
+        record_event("EMERGENCY_KILL_SWITCH", {"reason": "user_action"})
     return {"kill_switch": True, "autonomous_mode": False,
             "message": "Kill switch engaged. All new order submissions blocked."}
 
