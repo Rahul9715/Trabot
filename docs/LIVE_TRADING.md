@@ -14,17 +14,19 @@ Real money covers the stock desk only. The intraday and options engines stay on 
 6. **Server setting:** on the Oracle server, run `sudo trabot live on`. Anywhere else, set `LIVE_TRADING_ENABLED=true` in `backend/.env` and restart. Turning this setting off also stops the stops on real positions, so close those first.
 7. **Every trading day:** choose **Log in to Upstox** in the Stocks tab. [The login ends at 3:30 AM India time](https://upstox.com/developer/api-documentation/get-token), so one login after that covers the Indian day and the US night.
 
-Then open **Stocks**, choose **Switch to real money** and type REAL MONEY.
+Then open **Stocks**, choose **Real money** next to India or the United States and type REAL MONEY. Each market has its own switch, so one can use real money while the other stays on paper.
 
 **First trade:** keep approval mode, one market, one position and a small amount. Compare the quantity, price and order status with Upstox before approving another, and sell once from Trabot to prove that exits work.
 
-## What the switch does
+## What each switch does
 
 | | |
 |---|---|
-| To real money | Copies your paper limits the first time, starts in approval mode, and turns paper trading off |
-| Back to paper | Cancels unfilled real buys and stops new ones. **Real positions stay open and keep their stops** |
-| Halt or kill switch | Cancels unfilled real buys and stops new ones. Stops keep running |
+| To real money | Affects that market only. Copies its paper limits the first time, puts the real-money desk in approval mode, and stops new paper trades in that market |
+| Back to paper | Cancels unfilled real buys in that market and stops new ones. **Real positions stay open and keep their stops** |
+| Halt or kill switch | Cancels unfilled real buys and stops new ones in **both** markets. Stops keep running |
+
+Approval or automatic mode, the fall-from-peak halt and the server ceilings are shared by both real markets. Capital, risk per trade, daily loss limit and watchlist are set for each.
 
 Paper and real trades have separate databases, so a paper position can never cause a real sale.
 

@@ -275,7 +275,7 @@ export default function App(){
         </div>
         {status.strategy_enabled&&<span className="pill green" style={{fontSize:10}}>⚡ {status.strategy_name} ACTIVE</span>}
         <button className="secondary" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?'☀ Light':'☾ Dark'}</button>
-        {status.mode&&<span className={`pill ${status.live_orders_enabled?'red':'green'}`}>{status.live_orders_enabled?'STOCK DESK: REAL MONEY':'PAPER MODE'}</span>}
+        {status.mode&&<span className={`pill ${status.live_orders_enabled?'red':'green'}`}>{status.live_orders_enabled?`REAL MONEY: ${status.live_markets.map(m=>m==='IN'?'INDIA':'US').join(' + ')}`:'PAPER MODE'}</span>}
         <span className={'pill '+(ready?'green':'amber')}>{status.readiness?.status||'CHECKS PENDING'}</span>
       </div>
     </header>

@@ -54,6 +54,7 @@ class Desk:
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
         self.lock = threading.RLock()
+        self.traded_elsewhere = lambda code: False  # live.py sets this, so a market is in one book at a time
         self._next_scan: dict[str, datetime] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         problems = store.reconcile()
@@ -85,6 +86,10 @@ class Desk:
     @property
     def is_on(self) -> bool:
         return bool(self.store.get("on", False))
+
+    def enters(self, code: str) -> bool:
+        """Whether this book may open new trades in a market."""
+        return self.is_on and not self.halted and not self.traded_elsewhere(code)
 
     @property
     def halted(self) -> str | None:
@@ -133,19 +138,20 @@ class Desk:
             self.store.put("halt", None)
             self.store.put("peak_pnl", self.total_pnl())
 
-    def _cancel_open(self, note: str) -> None:
-        self._set_status("PROPOSED", "CANCELLED", note)
-        self._set_status("APPROVED", "CANCELLED", note)
+    def _cancel_open(self, note: str, code: str | None = None) -> None:
+        self._set_status("PROPOSED", "CANCELLED", note, code)
+        self._set_status("APPROVED", "CANCELLED", note, code)
 
-    def _set_status(self, old: str, new: str, note: str) -> None:
-        self.store.run("UPDATE orders SET status=?, note=?, updated_at=? WHERE status=?", new, note, utcnow(), old)
+    def _set_status(self, old: str, new: str, note: str, code: str | None = None) -> None:
+        self.store.run("UPDATE orders SET status=?, note=?, updated_at=? WHERE status=? AND market=COALESCE(?,market)",
+                       new, note, utcnow(), old, code)
 
     def decide(self, order_id: str, approve: bool) -> dict:
         order = self.store.one("SELECT * FROM orders WHERE id=?", order_id)
         if not order:
             raise DeskError("That order doesn't exist.")
-        if approve and (self.halted or not self.is_on):
-            raise DeskError("Turn the desk on before approving trades.")
+        if approve and not self.enters(order["market"]):
+            raise DeskError("This book isn't taking new trades in that market. Turn the desk on first.")
         self._event("STOCKS_ORDER_APPROVED" if approve else "STOCKS_ORDER_DECLINED",
                      {"symbol": order["symbol"]}, actor="user", entity_id=order_id)
         # An approved order can still be declined until it fills.
@@ -365,7 +371,7 @@ class Desk:
                   (stop, high, last, should_exit(bars, strategy), market.code, p["symbol"]))
 
     def _propose(self, c, market: Market, cfg, found: list, nxt: Session) -> dict:
-        if not cfg.enabled or not self.is_on or self.halted:
+        if not cfg.enabled or not self.enters(market.code):
             return {"proposed": 0, "note": "Desk or market is off, so no trades were proposed"}
         if self.clock() >= nxt.open + ENTRY_WINDOW:
             return {"proposed": 0, "note": "Entry window had already passed"}
@@ -480,7 +486,7 @@ class Desk:
         def wait(note: str) -> None:
             self._wait(o, note)
 
-        if not self.is_on or self.halted or not cfg.enabled or self.store.get(f"lock:{code}") == day:
+        if not self.enters(code) or not cfg.enabled or self.store.get(f"lock:{code}") == day:
             return
         if not self._fx_fresh(code):
             return wait("Waiting: the USD/INR rate is out of date")

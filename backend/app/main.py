@@ -150,7 +150,7 @@ def health():
 def status():
     state.reset_daily_counters_if_needed()
     return {
-        "mode": "paper", "live_orders_enabled": stocks_api.live_active(),  # mode is the intraday engine
+        "mode": "paper", "live_orders_enabled": bool(stocks_api.live_markets()), "live_markets": stocks_api.live_markets(),  # mode is the intraday engine
         "feed_connected": state.connected, "last_feed_at": state.last_feed_at,
         "ai_configured": bool(llm.provider()), "broker": "Upstox integration target",
         "kill_switch": state.kill_switch, "bot_enabled": state.bot_enabled,

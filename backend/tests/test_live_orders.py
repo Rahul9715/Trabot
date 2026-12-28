@@ -98,7 +98,7 @@ class LiveWorld(World):
     def open_live(self):
         clock = lambda: self.now  # noqa: E731
         broker = UpstoxBroker(BrokerSession(self.folder / "login.json", clock), httpx.MockTransport(self.upstox))
-        self.live = self.desk = LiveDesk(Store(self.folder / "live.db", SCHEMA), self.data, self.fx, broker,
+        self.live = self.desk = LiveDesk(Store(self.folder / "live.db", SCHEMA), self.paper, broker,
                                          self.allowed, self.max_order, self.max_buys, clock=clock)
         return self.live
 
@@ -107,7 +107,7 @@ class LiveWorld(World):
 
     def ready(self):
         """Real money on, one approved AAA trade, and the clock inside the entry window."""
-        self.live.go_live(self.paper)
+        self.live.go_live("IN")
         self.go("2027-01-04T17:00:00+05:30")
         order = next(o for o in self.orders() if o["symbol"] == "AAA")
         self.live.decide(order["id"], True)
@@ -152,30 +152,31 @@ def test_paper_is_the_default_and_never_calls_the_broker(w):
 def test_going_live_needs_the_server_setting_a_login_and_no_halt(w):
     w.live.allowed = False
     with pytest.raises(DeskError, match="LIVE_TRADING_ENABLED"):
-        w.live.go_live(w.paper)
+        w.live.go_live("IN")
     w.live.allowed = True
     w.live.broker.session.clear()
     with pytest.raises(DeskError, match="Log in"):
-        w.live.go_live(w.paper)
+        w.live.go_live("IN")
     w.relogin()
     w.live.halt("test")
     with pytest.raises(DeskError, match="halt"):
-        w.live.go_live(w.paper)
+        w.live.go_live("IN")
     assert not w.live.active
 
 
-def test_going_live_copies_limits_starts_in_approval_mode_and_stops_paper(w):
+def test_going_live_copies_limits_and_starts_in_approval_mode(w):
     w.paper.update_settings({"mode": "AUTO", "IN": {"risk_per_trade": 450}})
     w.paper.switch(True)
-    w.live.go_live(w.paper)
-    assert w.live.is_on and not w.paper.is_on
+    w.live.go_live("IN")
+    assert w.live.enters("IN") and not w.live.enters("US")
+    assert w.paper.enters("US") and not w.paper.enters("IN")
     assert w.live.settings.mode == "SEMI" and w.live.settings.IN.risk_per_trade == 450
 
 
 def test_going_live_fails_if_the_account_is_not_ready(w):
     w.upstox.down = True
     with pytest.raises(DeskError, match="isn't ready"):
-        w.live.go_live(w.paper)
+        w.live.go_live("IN")
     assert not w.live.active
 
 
@@ -195,10 +196,87 @@ def test_real_money_survives_a_restart_but_not_the_server_setting(w):
     assert w.upstox.sent == []
 
 
+# ── one switch for each market ──────────────────────────────────────────────
+
+def test_one_market_can_be_real_while_the_other_stays_on_paper(w):
+    w.paper.update_settings({"mode": "AUTO"})
+    w.paper.switch(True)
+    w.live.go_live("IN")
+    w.now = at("2027-01-04T16:45:00-05:00")  # both markets have closed
+    w.relogin()
+    for desk in (w.paper, w.live):
+        for code in ("IN", "US"):
+            desk.cycle(code)
+    markets = lambda d: {o["market"] for o in d.store.all("SELECT market FROM orders")}  # noqa: E731
+    assert markets(w.paper) == {"US"} and markets(w.live) == {"IN"}
+    w.data["US"].prices = {"XYZ": w.data["US"].bars["XYZ"][-1].close}
+    w.now = at("2027-01-05T09:37:00-05:00")
+    w.relogin()
+    for desk in (w.paper, w.live):
+        desk.cycle("US")
+    assert w.paper.store.one("SELECT market FROM positions")["market"] == "US" and w.upstox.sent == []
+
+
+def test_switching_a_market_cancels_its_waiting_paper_trades_only(w):
+    w.paper.switch(True)
+    w.now = at("2027-01-04T16:45:00-05:00")
+    w.relogin()
+    for code in ("IN", "US"):
+        w.paper.cycle(code)
+    w.live.go_live("IN")
+    status = {o["market"]: o["status"] for o in w.paper.store.all("SELECT market, status FROM orders")}
+    assert status == {"IN": "CANCELLED", "US": "PROPOSED"}
+    waiting = w.paper.store.one("SELECT id FROM orders WHERE market='IN'")
+    with pytest.raises(DeskError):
+        w.paper.decide(waiting["id"], True)
+
+
+def test_leaving_real_money_in_one_market_keeps_the_other(w):
+    w.live.go_live("US")
+    w.ready()
+    w.upstox.fill = 0
+    w.go("2027-01-05T09:21:00+05:30")
+    w.live.go_paper("US")
+    assert w.live.enters("IN") and not w.live.enters("US") and w.upstox.cancels == []
+    w.live.go_paper("IN")
+    assert w.upstox.cancels == ["o1"] and not w.live.active and not w.live.is_on
+    w.live.go_live("US")
+    assert w.live.enters("US") and not w.live.enters("IN")
+
+
+def test_adding_a_market_copies_its_limits_and_leaves_the_other_ones_alone(w):
+    w.live.go_live("IN")
+    w.live.update_settings({"mode": "AUTO", "IN": {"risk_per_trade": 300}})
+    w.paper.update_settings({"IN": {"risk_per_trade": 700}, "US": {"risk_per_trade": 800}})
+    assert w.live.store.funded("US") == (0, 0)
+    w.live.go_live("US")
+    s = w.live.settings
+    assert s.mode == "SEMI" and s.IN.risk_per_trade == 300 and s.US.risk_per_trade == 800
+    w.live.go_paper("US")
+    w.live.update_settings({"US": {"risk_per_trade": 600}})
+    w.live.go_live("US")
+    assert w.live.settings.US.risk_per_trade == 600  # only the first switch copies
+
+
+def test_adding_a_market_does_not_restart_one_that_was_turned_off(w):
+    w.live.go_live("IN")
+    w.live.switch(False)
+    with pytest.raises(DeskError, match="turned off"):
+        w.live.go_live("US")
+    assert not w.live.live_in("US") and not w.live.is_on
+
+
+def test_the_us_switch_does_not_need_india_to_be_ready_and_the_reverse(w, monkeypatch):
+    monkeypatch.setattr(w.data["US"], "configured", lambda: "Set the US keys")
+    w.live.go_live("IN")
+    with pytest.raises(DeskError, match="US keys"):
+        w.live.go_live("US")
+
+
 # ── buying ──────────────────────────────────────────────────────────────────
 
 def test_an_unapproved_trade_is_not_sent(w):
-    w.live.go_live(w.paper)
+    w.live.go_live("IN")
     w.go("2027-01-04T17:00:00+05:30")
     w.data["IN"].prices = {"AAA": w.data["IN"].bars["AAA"][-1].close}
     w.relogin()
@@ -467,7 +545,7 @@ def test_an_order_left_from_yesterday_needs_the_user(w):
 
 
 def test_us_orders_use_dollars_fractions_and_the_us_route(w):
-    w.live.go_live(w.paper)
+    w.live.go_live("US")
     w.now = at("2027-01-04T16:45:00-05:00")
     w.relogin()
     w.live.cycle("US")
@@ -581,17 +659,17 @@ def test_health_shows_whichever_engine_is_further_behind(web, w):
 def test_switching_through_the_api(web, w):
     web.app.dependency_overrides[api.require_recent_mfa] = lambda: None
     assert web.get("/api/stocks/overview").json()["mode"] == "PAPER"
-    assert web.post("/api/stocks/live/on", json={"confirm": "yes"}).status_code == 422
-    assert web.post("/api/stocks/live/on", json={"confirm": "REAL MONEY"}).status_code == 200
+    assert web.post("/api/stocks/live/on", json={"market": "IN", "confirm": "yes"}).status_code == 422
+    assert web.post("/api/stocks/live/on", json={"market": "IN", "confirm": "REAL MONEY"}).status_code == 200
     o = web.get("/api/stocks/overview").json()
+    assert o["live"]["markets"]["IN"]["active"] and not o["live"]["markets"]["US"]["active"]
     assert o["mode"] == "LIVE" and o["on"] and "day-token" not in json.dumps(o)
     assert web.get("/api/stocks/overview?book=PAPER").json()["mode"] == "PAPER"
-    assert web.post("/api/stocks/switch?book=PAPER", json={"on": True}).status_code == 409
     assert web.post("/api/stocks/switch", json={"on": True}).status_code == 403
     web.patch("/api/stocks/settings", json={"IN": {"risk_per_trade": 400}})
     assert w.live.settings.IN.risk_per_trade == 500  # the unguarded route only reaches paper
     assert web.patch("/api/stocks/live/settings", content='{"max_drawdown": Infinity}').status_code == 422
-    assert web.post("/api/stocks/live/off").json() == {"active": False}
+    assert web.post("/api/stocks/live/off").json() == {"live_markets": []}
     assert web.get("/api/stocks/overview").json()["mode"] == "PAPER"
 
 
@@ -623,7 +701,7 @@ def test_the_old_live_route_still_places_nothing():
 
 def test_parallel_cycles_and_approvals_send_one_order(w):
     from concurrent.futures import ThreadPoolExecutor
-    w.live.go_live(w.paper)
+    w.live.go_live("IN")
     w.go("2027-01-04T17:00:00+05:30")
     w.data["IN"].prices = {s: w.data["IN"].bars[s][-1].close for s in ("AAA", "BBB")}
     w.now = at("2027-01-05T09:21:00+05:30")
