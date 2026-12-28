@@ -117,7 +117,7 @@ def test_upstox_sign_in_belongs_to_the_session_that_started_it(client, monkeypat
     monkeypatch.setattr(main.upstox, "login_url", lambda s: s)
 
     async def exchange(code):
-        return {}
+        return {"access_token": "x"}
     monkeypatch.setattr(main.upstox, "exchange_code", exchange)
     state = client.get("/api/broker/upstox/login").json()["state"]
     main.oauth_states[state] = (main.oauth_states[state][0], "someone else")

@@ -29,6 +29,15 @@ Forged cookies, path tricks (`//api/status`, encoded characters, trailing slashe
 
 `backend/tests/test_login.py` and `backend/tests/test_hardening.py` repeat these checks. One of them walks every route, so a new route that is open without a login fails the tests.
 
+## Real-money code (pull request 8), tested together with this login
+
+All six routes that turn on real money, loosen its limits or correct its records refuse an old code. Halting, returning to paper and selling do not ask for one. Two problems were found:
+
+- With a broken audit ledger, this login's rules blocked selling a real position and returning to paper. Fixed here.
+- Correcting a suspected share split on a real position moves its stop price but needs only the normal login. To be fixed in pull request 8.
+
+No order was sent to Upstox. The broker was a pretend one.
+
 ## How the login works
 
 - One owner account: a password of at least 12 characters (stored as a scrypt hash) plus a 6-digit authenticator code. Each code works once. There are 10 single-use recovery codes.

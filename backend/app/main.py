@@ -99,9 +99,14 @@ def readiness():
     }
 
 
-# These must work even when nothing can be recorded: they stop trading or manage the login.
-_WORKS_WITHOUT_AUDIT = {("POST", "/api/bot"), ("POST", "/api/kill-switch"), ("POST", "/api/stocks/halt"),
-                        ("DELETE", "/api/approval/session")}
+# These stop trading or sell, so they must work even when nothing can be recorded. Where one of them
+# can also start something, its own route records that first and fails if it can't.
+_WORKS_WITHOUT_AUDIT = {("POST", "/api/bot"), ("POST", "/api/kill-switch"), ("DELETE", "/api/approval/session"),
+                        ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off")}
+
+def works_without_audit(method: str, path: str) -> bool:
+    return (method, path) in _WORKS_WITHOUT_AUDIT or (
+        method == "POST" and path.startswith("/api/stocks/positions/") and path.endswith("/close"))
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
@@ -113,7 +118,7 @@ async def audit_api_requests(request, call_next):
     is_write = method in ("POST", "PUT", "PATCH", "DELETE")
     is_trade_path = path.startswith("/api/orders/")
     # Logins write their own events, limited in number, so guessing cannot flood the ledger.
-    needs_audit = is_write and (method, path) not in _WORKS_WITHOUT_AUDIT
+    needs_audit = is_write and not works_without_audit(method, path)
     should_audit = path.startswith("/api/") and not path.startswith(("/api/audit/", "/api/auth/")) and (is_write or path not in _AUDIT_SKIP_GET)
     result = {}
     if should_audit:
