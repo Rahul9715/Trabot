@@ -31,4 +31,5 @@
 - Frontend: Options and Backtest tabs, redesigned dashboard (sticky nav, KPI cards, tokens), research source list.
 - Backtest harness (`backend/app/backtest.py`, `/api/backtest/run`): replays live strategy code, next-bar fills, slippage, NSE costs, in/out-of-sample split.
 - Not validated: no backtest; POP/EV are model outputs, not guaranteed or calibrated returns. Option chain needs a live `UPSTOX_ACCESS_TOKEN`.
+- Oracle Cloud Always Free deployment (`deploy/oracle/`): installer, systemd services, private dashboard through Tailscale, twice-daily verified backups, downtime alerts, and nightly deployment from `main` once its GitHub checks pass, with automatic rollback.
 - Dashboard login with a password and authenticator app; all API routes need it except `/api/health`. The dashboard and API now share one address, so cross-origin access (CORS) and `/docs` are gone. Security test and fixes: `docs/SECURITY_TEST.md`.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up Trabot after the Indian close and after the US close
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 Asia/Kolkata
+OnCalendar=*-*-* 16:15:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

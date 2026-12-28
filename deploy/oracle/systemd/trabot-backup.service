@@ -1,0 +1,15 @@
+[Unit]
+Description=Back up Trabot databases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Same user as the backend, so it never leaves files the backend cannot open.
+User=trabot
+Group=trabot
+EnvironmentFile=-/etc/trabot/ops.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/trabot/backup.py
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes

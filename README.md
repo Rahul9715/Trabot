@@ -60,6 +60,10 @@ python -m compileall -q app
 
 See `ARCHITECTURE.md`, `CHANGELOG.md`, `REVIEW_REPORT.md`, `CODEX.md` and `SECURITY.md` before changing execution, risk or audit code.
 
+## Running 24x7 on a free server
+
+See [`deploy/oracle/README.md`](deploy/oracle/README.md) for an Oracle Cloud Always Free setup (paper mode, private dashboard, backups and downtime alerts).
+
 ## Outstanding work
 
 Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, and compliance review remain outstanding.

@@ -83,7 +83,7 @@ class LiveDesk(Desk):
         """What still stops a switch to real money in any market, without asking Upstox."""
         out = []
         if not self.allowed:
-            out.append("Set LIVE_TRADING_ENABLED=true in the server's settings file and restart Trabot.")
+            out.append("LIVE_TRADING_ENABLED is off on this server. Follow docs/LIVE_TRADING.md. On the Oracle server, run: sudo trabot live on")
         if not self.broker.session.expires:
             out.append("Log in to Upstox.")
         if self.halted:

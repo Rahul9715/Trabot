@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Manage Trabot on the server. Run "sudo trabot help".
+set -euo pipefail
+umask 022
+[ "$(id -u)" = 0 ] || exec sudo -- "$0" "$@"
+. /usr/local/lib/trabot/common.sh
+[ "${1:-}" != restore ] || [ -z "${2:-}" ] || set -- restore "$(realpath -- "$2")"
+cd /  # the service users cannot read the caller's home folder
+
+usage() {
+  cat <<'H'
+sudo trabot status           Show whether everything is healthy
+sudo trabot logs             Follow the backend log (Ctrl+C to stop)
+sudo trabot token            Set UPSTOX_ACCESS_TOKEN (older intraday engine) and restart
+sudo trabot set NAME         Change one setting (asks for the value, hides it)
+sudo trabot restart          Restart the backend
+sudo trabot stop | start     Stop or start the backend
+sudo trabot backup           Back up now
+sudo trabot restore FILE     Replace the databases with a backup
+sudo trabot update           Install the latest tested version from GitHub now
+sudo trabot setup-code       Show the code for the first dashboard login
+sudo trabot unlock           Sign in again now after too many failed attempts
+sudo trabot reset-login      Set up the dashboard login again (lost phone or password)
+sudo trabot live on | off    Allow or forbid real orders on this server
+sudo trabot ip               Show the public address Upstox sees
+sudo trabot connect          Connect to Tailscale and print the dashboard address
+
+Restarting always leaves the bot stopped with the kill switch on, and clears
+open paper trades held in memory by the older intraday engine.
+H
+}
+
+ask_and_set() {
+  local key="$1" file="$ENV_FILE" value
+  [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "Setting names look like NVIDIA_API_KEY."
+  case "$key" in
+    HEALTHCHECK_URL|BACKUP_UPLOAD_URL) file="$OPS_FILE" ;;
+    APP_MODE|LIVE_TRADING_*|AUDIT_DB_PATH|STOCKS_DB_PATH) die "$key is fixed on the server." ;;
+  esac
+  read -rsp "Value for $key (hidden): " value; echo
+  value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+  [ -n "$value" ] || die "Nothing entered; $key was not changed."
+  set_env "$file" "$key" "$value"
+  if [ "$file" = "$ENV_FILE" ]; then restart_app; else echo "Saved. It applies from the next check or backup."; fi
+}
+
+restart_app() {
+  systemctl restart trabot.service
+  wait_healthy || die "Trabot did not come back. Run: sudo trabot logs"
+  echo "Trabot restarted. Start the bot again from the dashboard."
+}
+
+backup() { systemctl start trabot-backup.service || true; journalctl -u trabot-backup -n 4 --no-pager -o cat; }
+
+restore() {
+  local file="${1:-}" tmp
+  [ -f "$file" ] || { ls -1 /var/backups/trabot/*.tar.gz 2>/dev/null; die "Name one of the backup files above."; }
+  tmp=$(mktemp -d)
+  python3 -I - "$file" "$tmp" <<'PY'
+import pathlib, sqlite3, sys, tarfile
+src, out = sys.argv[1:]
+with tarfile.open(src) as tar:
+    names = tar.getnames()
+    if not names or any("/" in n or not n.endswith(".db") for n in names):
+        sys.exit("That is not a Trabot backup.")
+    tar.extractall(out, filter="data")
+for name in names:
+    con = sqlite3.connect(pathlib.Path(out) / name)
+    if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        sys.exit(f"{name} is damaged; nothing was changed.")
+    con.close()
+print("Backup is intact:", ", ".join(names))
+PY
+  if ls "$tmp"/stocks-live.db >/dev/null 2>&1; then
+    echo "This backup includes real-money records. Trades made after it will be missing."
+    echo "Compare every position with Upstox before you trade again."
+  fi
+  read -rp "Replace the current databases with this backup? Type yes: " answer
+  [ "$answer" = yes ] || { rm -rf "$tmp"; die "Nothing was changed."; }
+  systemctl stop trabot.service
+  local old; old="/var/backups/trabot/before-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+  install -d -m700 "$old"
+  for db in "$tmp"/*.db; do
+    local name; name=$(basename "$db")
+    for f in "/var/lib/trabot/$name"{,-wal,-shm}; do [ ! -f "$f" ] || mv "$f" "$old/"; done
+    install -o trabot -g trabot -m600 "$db" "/var/lib/trabot/$name"
+  done
+  rm -rf "$tmp"
+  systemctl start trabot.service
+  wait_healthy || die "Trabot did not start. The replaced files are in $old"
+  echo "Restored. The replaced files are kept in $old"
+}
+
+# Tell the downtime monitor once that a deployment failed.
+report_failure() {
+  local url
+  url=$(sed -n 's/^HEALTHCHECK_URL=//p' "$OPS_FILE")
+  [ -z "$url" ] || curl -fsS -m 15 -o /dev/null --data-raw "$1" "${url%/}/fail" || true
+}
+
+# Code reaches this server only from GitHub, and only after its tests passed there.
+update() {
+  local scheduled="${1:-}" branch before after repo result failed=/etc/trabot/failed-commit
+  exec 9>/run/trabot-update.lock
+  flock -n 9 || die "Another update is already running."
+  branch=$(cat /etc/trabot/branch)
+  before=$(as_build git -C "$APP" rev-parse HEAD)
+  as_build git -C "$APP" fetch -q origin "$branch"
+  after=$(as_build git -C "$APP" rev-parse FETCH_HEAD)
+  if [ "$before" = "$after" ]; then echo "Already up to date (${before:0:7})."; return; fi
+  if [ "$scheduled" = --scheduled ] && [ "$(cat "$failed" 2>/dev/null)" = "$after" ]; then
+    echo "Skipping ${after:0:7}: it already failed to install here."; return
+  fi
+  if [ "$scheduled" = --scheduled ] && [ -f /etc/trabot/live.env ]; then
+    echo "Version ${after:0:7} is ready. Real orders are allowed here, so install it yourself: sudo trabot update"; return
+  fi
+  repo=$(as_build git -C "$APP" remote get-url origin | sed -E 's#^https://github.com/##; s#\.git$##')
+  result=$(python3 -I "$LIB/ci_status.py" "$repo" "$after") || die "Nothing was changed."
+  case "$result" in
+    passed) ;;
+    pending) echo "Tests for ${after:0:7} have not finished on GitHub. Nothing was changed."; return ;;
+    *) die "Tests for ${after:0:7} failed on GitHub, so it was not installed." ;;
+  esac
+  systemctl start trabot-backup.service || {
+    report_failure "Deployment stopped: the backup before it failed."
+    die "The backup before updating failed, so nothing was changed."; }
+  if "$0" _apply "$branch" "$after"; then
+    rm -f "$failed"
+    echo "Installed ${after:0:7}. Start the bot again from the dashboard."; return
+  fi
+  echo "$after" > "$failed"
+  say "The new version failed, so going back to the previous one"
+  if "$0" _apply "$branch" "$before"; then
+    report_failure "Version ${after:0:7} failed to install. Trabot is running the previous version."
+    die "Still on the previous version, ${before:0:7}."
+  fi
+  report_failure "Version ${after:0:7} failed to install, and going back also failed."
+  die "Going back also failed. Run: sudo trabot logs"
+}
+
+# Runs as its own process ("trabot _apply"), so that any failing step stops it.
+apply_version() {
+  as_build git -C "$APP" checkout -q -f -B "$1" "$2"
+  build_app
+  install_system_files
+  systemctl restart trabot.service caddy.service
+  wait_healthy
+}
+
+login_tool() {
+  [ -f "$APP/backend/app/auth.py" ] || die "This version of Trabot has no login yet."
+  ( cd "$APP/backend" && runuser -u trabot -- env AUDIT_DB_PATH=/var/lib/trabot/audit.db PYTHONDONTWRITEBYTECODE=1 \
+      "$APP/venv/bin/python" -m app.auth "$1" )
+}
+
+setup_code() {
+  [ -f "$APP/backend/app/auth.py" ] || die "This version of Trabot has no login yet."
+  journalctl -u trabot -o cat --no-pager | grep -i "setup code:" | tail -1 | sed 's/^ *//' | grep . \
+    || echo "No setup code found. If the login is already set up, none is needed."
+}
+
+# Real positions or unfinished real orders. Prints nothing when there are none.
+real_exposure() {
+  [ -f /var/lib/trabot/stocks-live.db ] || return 0
+  runuser -u trabot -- python3 -I - <<'PY'
+import sqlite3
+con = sqlite3.connect("file:/var/lib/trabot/stocks-live.db?mode=ro", uri=True, timeout=10)
+tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+if "positions" in tables:
+    for (symbol,) in con.execute("SELECT symbol FROM positions"):
+        print("position:", symbol)
+if "broker_orders" in tables:
+    for (symbol,) in con.execute("SELECT symbol FROM broker_orders WHERE status IN ('SENDING','WORKING')"):
+        print("open order:", symbol)
+PY
+}
+
+live() {
+  local answer exposure
+  case "${1:-}" in
+    on)
+      if [ ! -f "$APP/backend/app/auth.py" ] || [ ! -f "$APP/backend/app/stocks/live.py" ]; then
+        die "This version of Trabot cannot place real orders with a login. Install it first."
+      fi
+      cat <<'T'
+This lets the stock desk place real Upstox orders with your money.
+Read docs/LIVE_TRADING.md first. You can lose money, and stops only work while
+this server is running and you have logged in to Upstox that day.
+Trading stays on paper until you also switch to real money in the dashboard.
+While this is on, new versions are not installed automatically.
+T
+      read -rp "Type ALLOW REAL ORDERS to continue: " answer
+      [ "$answer" = "ALLOW REAL ORDERS" ] || die "Nothing was changed."
+      echo LIVE_TRADING_ENABLED=true | install -m644 /dev/stdin /etc/trabot/live.env
+      restart_app ;;
+    off)
+      exposure=$(real_exposure) || die "Could not read the real-money database, so nothing was changed."
+      if [ -n "$exposure" ]; then
+        printf '%s\n' "$exposure"
+        echo "Turning this off stops the automatic stops on the items above."
+        echo "To stop new trades but keep the stops, use \"Back to paper\" in the dashboard instead."
+        read -rp "Type TURN OFF STOPS to continue anyway: " answer
+        [ "$answer" = "TURN OFF STOPS" ] || die "Nothing was changed."
+      fi
+      rm -f /etc/trabot/live.env
+      restart_app ;;
+    *) if [ -f /etc/trabot/live.env ]; then echo "Real orders are allowed on this server."; else echo "Paper only."; fi ;;
+  esac
+}
+
+connect() {
+  command -v tailscale >/dev/null || die "Tailscale is not installed."
+  if ! tailscale status >/dev/null 2>&1; then
+    say "Open the link below in your browser to add this server to your private network"
+    tailscale up --ssh --hostname=trabot
+  fi
+  say "Publishing the dashboard to your own devices only"
+  echo "If a link to enable HTTPS appears, open it and approve."
+  tailscale serve --bg 8088
+  local name
+  name=$(tailscale status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+  if ! grep -qx "UPSTOX_REDIRECT_URI=https://$name/api/broker/upstox/callback" "$ENV_FILE"; then
+    set_env "$ENV_FILE" UPSTOX_REDIRECT_URI "https://$name/api/broker/upstox/callback"
+    restart_app
+  fi
+  printf '\nDashboard:           https://%s\nUpstox redirect URL: https://%s/api/broker/upstox/callback\n' "$name" "$name"
+}
+
+status() {
+  printf '%-22s %s\n' version "$(as_build git -C "$APP" log -1 --format='%h, %s')"
+  for unit in trabot caddy trabot-searxng trabot-health.timer trabot-backup.timer trabot-deploy.timer; do
+    printf '%-22s %s\n' "$unit" "$(systemctl is-active "$unit" || true)"
+  done
+  systemctl start trabot-health.service || true
+  journalctl -u trabot-health -t python3 -n 1 --no-pager -o cat
+}
+
+case "${1:-help}" in
+  status) status ;;
+  logs) exec journalctl -u trabot -n 100 -f ;;
+  token) ask_and_set UPSTOX_ACCESS_TOKEN ;;
+  set) ask_and_set "${2:-}" ;;
+  restart) restart_app ;;
+  start|stop) systemctl "$1" trabot.service ;;
+  backup) backup ;;
+  restore) restore "${2:-}" ;;
+  update) update "${2:-}" ;;
+  connect) connect ;;
+  setup-code) setup_code ;;
+  reset-login) login_tool reset ;;
+  unlock) login_tool unlock ;;
+  live) live "${2:-}" ;;
+  ip) curl -4 -fsS -m 10 https://checkip.amazonaws.com ;;
+  _apply) apply_version "$2" "$3" ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac

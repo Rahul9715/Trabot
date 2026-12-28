@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy from GitHub at 4:30 AM IST, when NSE and US markets are both closed
+
+[Timer]
+# No Persistent=: a missed run must not fire later, during market hours.
+OnCalendar=*-*-* 04:30:00 Asia/Kolkata
+
+[Install]
+WantedBy=timers.target
