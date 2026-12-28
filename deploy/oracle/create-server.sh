@@ -4,7 +4,7 @@
 # Safe to run again: it reuses what exists, so repeat it if Oracle is out of capacity.
 set -euo pipefail
 
-NAME=trabot SHAPE=VM.Standard.A1.Flex OCPUS=1 MEMORY_GB=2
+NAME=trabot
 KEY=$HOME/.ssh/trabot
 : "${OCI_TENANCY:?Run this in Oracle Cloud Shell}"
 C=$OCI_TENANCY
@@ -41,21 +41,25 @@ else
   [ -n "$subnet" ] || subnet=$(oci network subnet create -c "$C" --vcn-id "$vcn" --display-name "$NAME" \
     --dns-label "$NAME" --cidr-block 10.0.0.0/24 --wait-for-state AVAILABLE 2>/dev/null | jq -r .data.id)
 
-  image=$(oci compute image list -c "$C" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 \
-    --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC | first)
-  [ -n "$image" ] || die "No Ubuntu 24.04 image was found for Arm."
-
+  # Only these two shapes are Always Free. Arm is tried first; the AMD one has 1 GB of memory.
   created=
-  for zone in $(oci iam availability-domain list -c "$C" | jq -r '.data[].name'); do
-    echo "Asking for $OCPUS Arm CPU and $MEMORY_GB GB in $zone"
-    if out=$(oci compute instance launch -c "$C" --availability-domain "$zone" --display-name "$NAME" \
-        --shape "$SHAPE" --shape-config "{\"ocpus\":$OCPUS,\"memoryInGBs\":$MEMORY_GB}" --image-id "$image" \
-        --subnet-id "$subnet" --assign-public-ip true --ssh-authorized-keys-file "$KEY.pub" --no-retry \
-        --wait-for-state RUNNING --max-wait-seconds 600 2>&1); then created=yes; break; fi
-    if grep -qi 'out of host capacity' <<<"$out"; then echo "Oracle is out of free Arm servers in $zone."; continue; fi
-    die "Oracle refused: $out"
+  for shape in VM.Standard.A1.Flex VM.Standard.E2.1.Micro; do
+    size=()
+    [ "$shape" != VM.Standard.A1.Flex ] || size=(--shape-config '{"ocpus":1,"memoryInGBs":2}')
+    image=$(oci compute image list -c "$C" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 \
+      --shape "$shape" --sort-by TIMECREATED --sort-order DESC | first)
+    [ -n "$image" ] || { echo "No Ubuntu 24.04 image was found for $shape."; continue; }
+    for zone in $(oci iam availability-domain list -c "$C" | jq -r '.data[].name'); do
+      echo "Asking for $shape in $zone"
+      if out=$(oci compute instance launch -c "$C" --availability-domain "$zone" --display-name "$NAME" \
+          --shape "$shape" "${size[@]}" --image-id "$image" \
+          --subnet-id "$subnet" --assign-public-ip true --ssh-authorized-keys-file "$KEY.pub" --no-retry \
+          --wait-for-state RUNNING --max-wait-seconds 600 2>&1); then created=yes; break 2; fi
+      if grep -qi 'out of host capacity' <<<"$out"; then echo "Oracle has none free there right now."; continue; fi
+      die "Oracle refused: $out"
+    done
   done
-  [ -n "$created" ] || die "No free Arm server is available right now. Nothing is running. Try again later."
+  [ -n "$created" ] || die "No free server is available right now. Nothing is running. Try again later."
 fi
 
 id=$(oci compute instance list -c "$C" --display-name "$NAME" --lifecycle-state RUNNING | first)
