@@ -20,7 +20,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
@@ -41,9 +41,9 @@ QUOTE_MAX_AGE = timedelta(seconds=120)
 FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
 JUMP = 0.30                             # a bigger move than this looks like a split
+MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
 LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
-MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 
 
 class DeskError(ValueError):
@@ -357,7 +357,7 @@ class Desk:
         return symbols
 
     @staticmethod
-    def _first_bar(done: Session) -> date:
+    def _first_bar(done: Session):
         return done.day - timedelta(days=int(max(s.warmup for s in STRATEGIES.values()) * 1.6) + 20)
 
     def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
