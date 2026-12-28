@@ -16,13 +16,13 @@ daily loss lock stops new entries, but exits keep running.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
+from time import monotonic
 import json
 import logging
 import threading
-import time
 import uuid
-from bisect import bisect_right
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
@@ -408,7 +408,7 @@ class Desk:
         since = t.s["day"] or selector.shipped().get(market.code, {}).get("through")
         if not since:
             return []
-        out, day = [], market.next_session(date.fromisoformat(since)).day
+        out, day = [], market.next_session(datetime.fromisoformat(since).date()).day
         while day < done.day:
             out.append(day)
             day = market.next_session(day).day
@@ -425,9 +425,9 @@ class Desk:
             return False
         bars = self.data[code].daily_bars(list(dict.fromkeys([*self._tried(code), *symbols])), self._first_bar(done), done.day)
         days_of = {s: [b.day for b in x] for s, x in bars.items()}
-        started = time.monotonic()
+        started = monotonic()
         for i, day in enumerate(days):
-            if i and time.monotonic() - started > CATCH_UP_SECONDS:
+            if i and monotonic() - started > CATCH_UP_SECONDS:
                 return True
             then = {s: x[:n] for s, x in bars.items() if (n := bisect_right(days_of[s], day))}
             ready = [(s, then[s]) for s in symbols if s in then and then[s][-1].day == day]
