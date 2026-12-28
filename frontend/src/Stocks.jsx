@@ -33,7 +33,8 @@ export function StocksTab({call}){
 
   const real=d.mode==='LIVE',live=d.live;
   const saveSettings=(changes,done)=>act(real?'/live/settings':'/settings',changes,done,'PATCH');
-  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.':'Open positions are still protected by their stops.';
+  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.'
+    :d.stops_off_until?'Stop-losses are off.':'Open positions are still protected by their stops.';
   // The real book lists only markets that have used real money.
   const shown=d.markets.filter(m=>!real||live.markets[m.code].used);
   const auto=d.settings.mode==='AUTO';
@@ -86,11 +87,12 @@ export function StocksTab({call}){
 
     <section className="panel">
       <div className="panel-title"><span>Open positions ({d.positions.length})</span></div>
+      {d.stops_off_until&&<p className="red small">Stop-losses are OFF until {when(d.stops_off_until)} your time. Turn them on in the Dashboard tab.</p>}
       {d.positions.length===0?<p className="muted">No open positions.</p>:
       <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Last price</th><th>Stop</th><th>P&amp;L before exit costs</th><th></th></tr></thead>
       <tbody>{d.positions.map(p=>{const c=CUR[p.market],pnl=(p.mark-p.entry)*p.qty-p.entry_charges;return <tr key={p.market+p.symbol}>
         <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
-        <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}</td>
+        <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}{d.stops_off_until&&<div className="red small">Off</div>}</td>
         <td className={tone(pnl)}>{signed(pnl,c)}</td>
         <td>{p.frozen?<SplitForm p={p} real={real} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
           :<button className="secondary" disabled={busy} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/close`,{},`${p.symbol} will be sold at the next live price.`)}>Sell</button>}</td>

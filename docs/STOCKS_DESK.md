@@ -39,6 +39,14 @@ Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highe
 
 All are editable in the Stocks tab. Every new trade stops after a ₹5,000 fall from peak P&L. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
 
+### Stop-loss controls (Dashboard tab)
+
+- **Maximum loss per trade** is 20% of the money used in the trade by default, and can be 1% to 50%. The stop is the strategy's own or this maximum, whichever is closer to the entry. A change also applies to open positions, so lowering it can sell one at the next price.
+- At 20% it rarely matters: in the India backtest from November 2022 to December 2026 it changed no trade. The strategies' own stops were closer.
+- A maximum closer than the strategy's stop also changes the size of new trades, because risk per trade stays the same in rupees. Very low values make most trades fail the cost check.
+- **Turn off for this session** stops all stop-loss sales until 8 AM India time, which covers the India day and the US night after it. Then stops come back on, and a position already past its stop is sold at the next live price. Rule exits, selling by hand, loss limits and halts keep working.
+- Paper and real money have separate settings. The paper one also covers the Dashboard's intraday paper trades, which close at their stop when a live price passes it. Those trades don't close at their target by themselves.
+
 A stop limits a loss, it doesn't cap it. If a stock gaps below its stop, the sale fills at the lower price.
 
 ## Design

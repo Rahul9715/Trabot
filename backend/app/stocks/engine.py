@@ -20,7 +20,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
@@ -40,6 +40,7 @@ SCAN_RETRY = timedelta(minutes=15)
 QUOTE_MAX_AGE = timedelta(seconds=120)
 FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
+STOPS_BACK_ON = time(8)                # India time: after the US close and before the India open
 JUMP = 0.30                             # a bigger move than this looks like a split
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 
@@ -111,6 +112,32 @@ class Desk:
                 self._cancel_open("Desk turned off")
         if not on:
             self._event("STOCKS_DESK_OFF", {}, actor="user")
+
+    @property
+    def stops_off_until(self) -> str | None:
+        """When stop-losses come back on, if you turned them off. None while they are on."""
+        until = self.store.get("stops_off_until")
+        return until if until and self.clock() < datetime.fromisoformat(until) else None
+
+    def set_stops(self, on: bool) -> None:
+        """Turn stop-losses on, or off until 8 AM India time. Rule exits, sales by you and limits aren't affected."""
+        if on:
+            self.store.put("stops_off_until", None)
+            self._event_or_alert("IN", "STOCKS_STOPS_ON", {}, actor="user")
+            return
+        now = self.clock().astimezone(MARKETS["IN"].tz)
+        until = datetime.combine(now.date(), STOPS_BACK_ON, now.tzinfo)
+        if until <= now:
+            until += timedelta(days=1)
+        self._event("STOCKS_STOPS_OFF", {"until": until}, actor="user")
+        with self.lock, self.store.tx():
+            self.store.put("stops_off_until", until.isoformat())
+            # Also drop a stop sale that hasn't been sent, for example while waiting to retry.
+            self.store.run("UPDATE positions SET exit_reason=NULL WHERE exit_reason LIKE 'Stop hit%'")
+
+    def stop_price(self, p: dict) -> float:
+        """The strategy's stop, or the maximum stop-loss if that is closer to the entry."""
+        return max(p["stop"], p["entry"] * (1 - self.settings.max_stop_loss_pct / 100))
 
     def _rescan(self, code: str) -> None:
         """Repeat the latest scan, so a change applies to the next session instead of the one after."""
@@ -401,8 +428,8 @@ class Desk:
             if proposed >= 2 * cfg.max_positions:
                 break
             # Sized on total equity here; settled cash is checked again when the order fills.
-            size = size_position(market, e.close, e.stop_distance, cfg.risk_per_trade / rate, account["equity"],
-                                 account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
+            size = size_position(market, e.close, min(e.stop_distance, e.close * desk.max_stop_loss_pct / 100),
+                                 cfg.risk_per_trade / rate, account["equity"], account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
             if size.reason:
                 refused[symbol] = size.reason
                 continue
@@ -466,7 +493,9 @@ class Desk:
             return
         self.store.run("UPDATE positions SET mark=?, mark_at=? WHERE market=? AND symbol=?",
                        q.price, q.at.isoformat(), code, symbol)
-        reason = p["exit_reason"] or (f"Stop hit at {p['stop']:.2f}" if q.price <= p["stop"] else None)
+        reason, stop = p["exit_reason"], self.stop_price(p)
+        if not reason and q.price <= stop and not self.stops_off_until:
+            reason = f"Stop hit at {stop:.2f}"
         if reason:
             self._sell(market, p, q, reason)
 
@@ -524,7 +553,8 @@ class Desk:
         if price > o["limit_price"]:
             return wait(f"Waiting: {price:.2f} is above the {o['limit_price']:.2f} limit")
         account = self.account(code)
-        size = size_position(market, price, o["stop_distance"], cfg.risk_per_trade / rate, account["settled_cash"],
+        size = size_position(market, price, min(o["stop_distance"], price * desk.max_stop_loss_pct / 100),
+                             cfg.risk_per_trade / rate, account["settled_cash"],
                              account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
         if size.reason:
             return self._reject(o, size.reason)

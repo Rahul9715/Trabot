@@ -20,6 +20,7 @@ from .config import (OPENAI_API_KEY, OPENAI_MODEL,
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
 from .stocks import api as stocks_api
+from . import stop_loss
 
 from contextlib import asynccontextmanager
 import asyncio as _asyncio
@@ -34,6 +35,7 @@ async def _lifespan(app):
                 run_strategies()
             except Exception:
                 pass
+            stop_loss.check(state)
             await _asyncio.sleep(1)
     task = _asyncio.create_task(_loop())
     stocks_api.start()
@@ -112,6 +114,8 @@ def works_without_audit(method: str, path: str) -> bool:
     return (method, path) in _WORKS_WITHOUT_AUDIT or (
         method == "POST" and path.startswith("/api/stocks/positions/") and path.endswith("/close"))
 
+_WORKS_WITHOUT_AUDIT.add(("POST", "/api/stocks/stops"))  # turning stops off records that first, or fails
+
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
                    "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score"}
@@ -167,6 +171,7 @@ def status():
         "web_search": AI_WEB_SEARCH_ENABLED,
         "strategy_enabled": state.strategy_enabled,
         "strategy_name": state.strategy_name,
+        "stop_losses": stocks_api.stop_losses(),
         "approval_active": state.approval is not None,
         "approval_expires": state.approval.get("expires_at") if state.approval else None,
     }
@@ -503,7 +508,8 @@ def paper_order(s: Signal):
 
 @app.get("/api/orders")
 def orders():
-    return state.orders
+    pct = stocks_api.desk().settings.max_stop_loss_pct
+    return [{**o, "stop_now": round(stop_loss.level(o, pct), 2)} if o.get("status") == "OPEN" else o for o in state.orders]
 
 
 @app.patch("/api/orders/{signal_id}")
@@ -651,11 +657,11 @@ def patch_config(c: ConfigPatch):
 
 @app.post("/api/kill-switch/reset")
 def kill_switch_reset():
-    if not state.bot_enabled:
-        raise HTTPException(409, "Start the bot before releasing the kill switch.")
-    state.kill_switch = False
+    """Release only. The agent and autonomous mode stay as they are, and a halted stock desk stays halted."""
     record_event("KILL_SWITCH_RELEASED", {"bot_enabled": state.bot_enabled})
-    return {"kill_switch": False, "message": "Kill switch released. Autonomous mode remains off until explicitly re-enabled."}
+    state.kill_switch = False
+    return {"kill_switch": False, "message": "Kill switch released. " + (
+        "Autonomous mode stays off until you turn it on." if state.bot_enabled else "The agent is still off until you start it.")}
 
 @app.get("/api/candidates/export")
 def export_candidates():
