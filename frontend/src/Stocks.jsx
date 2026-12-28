@@ -124,8 +124,21 @@ function MarketCard({m,fx,badge}){
     <div className="kv"><span>Cash ready to use</span><b>{money(a.settled_cash,c)}</b></div>
     {c==='USD'&&<p className="muted small">{fx?`$1 = ₹${fx.rate.toFixed(2)} (${fx.source}, ${fx.day})`:'Waiting for a USD/INR rate before adding dollars.'}</p>}
     <p className="muted small">{s?`Last check ${s.day}: ${s.checked} stocks, ${s.above_trend_pct}% in an uptrend, ${s.signals} signals. ${!s.healthy?'Fewer than half are in an uptrend, so no new trades.':s.note||''}`:'No scan yet.'}</p>
+    {m.choice&&<StrategyChoice c={m.choice}/>}
     {s&&Object.keys(s.refused||{}).length>0&&<details className="sources"><summary>Skipped signals</summary><ul className="small">{Object.entries(s.refused).map(([k,v])=><li key={k}>{k}: {v}</li>)}</ul></details>}
   </section>;
+}
+
+const NICK={MOMENTUM:'Momentum',BREAKOUT:'Breakout'};
+const MONTH=m=>new Date(m+'-15').toLocaleString([],{month:'long',year:'numeric'});
+function StrategyChoice({c}){
+  return <div className="strategy-choice">
+    <div className="kv"><span>Automatic choice for {MONTH(c.month)}</span><b>{c.strategy?NICK[c.strategy]||c.strategy:'Cash, no new trades'}</b></div>
+    <details className="sources"><summary>Why, and how each strategy is doing</summary>
+      <ul className="small">{c.verdicts.map(v=><li key={v.strategy}>{v.why}. {c.tryouts[v.strategy]?.day?`Its try-out holds ${c.tryouts[v.strategy].open} stocks as of ${c.tryouts[v.strategy].day}.`:'Its live try-out starts with the next evening check.'}</li>)}</ul>
+      <p className="muted small">Try-outs are pretend accounts that follow each strategy every day, whether or not it is chosen. The choice is made once a month, needs a clear lead over cash, and never affects open positions or the paper and real-money switch.</p>
+    </details>
+  </div>;
 }
 
 function SplitForm({p,real,act,busy}){

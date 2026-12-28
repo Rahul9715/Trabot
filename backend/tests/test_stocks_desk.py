@@ -76,8 +76,8 @@ class World:
         self.data["IN"].bars = {"AAA": trend(date(2027, 1, 4)), "BBB": trend(date(2027, 1, 4), step=0.2)}
         self.data["US"].bars = {"XYZ": trend(date(2027, 1, 4), start=20)}
         self.open_desk()
-        self.desk.update_settings({"IN": {"symbols": ["AAA", "BBB"], "universe": "LIST"},
-                                   "US": {"symbols": ["XYZ"], "universe": "LIST"}})
+        self.desk.update_settings({"IN": {"symbols": ["AAA", "BBB"], "universe": "LIST", "strategy": "MOMENTUM"},
+                                   "US": {"symbols": ["XYZ"], "universe": "LIST", "strategy": "MOMENTUM"}})
 
     def open_desk(self):
         self.desk = Desk(Store(self.path), self.data, self.fx, clock=lambda: self.now)

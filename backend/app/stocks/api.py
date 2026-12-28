@@ -136,6 +136,10 @@ def _market_view(d: Desk, code: str) -> dict:
     except CalendarError:
         pass  # the engine raises the alert
     scan = d.store.one("SELECT * FROM scans WHERE market=? ORDER BY session_day DESC LIMIT 1", code)
+    try:
+        view["choice"] = d.choice_view(code) if d.settings.market(code).strategy == "AUTO" else None
+    except CalendarError:
+        view["choice"] = None
     return {**view, "account": d.account(code), "day_pnl": d.day_pnl(code, day),
             "locked_today": d.store.get(f"lock:{code}") == day,
             "heartbeat": d.store.get(f"heartbeat:{code}"),
@@ -161,7 +165,7 @@ def overview(book: Book | None = None):
     d, live = _book(book), live_desk()
     s = d.store
     return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "settings": d.settings.model_dump(),
-            "strategies": {k: v.label for k, v in STRATEGIES.items()},
+            "strategies": {"AUTO": "Automatic: Trabot chooses, or stays in cash", **{k: v.label for k, v in STRATEGIES.items()}},
             "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
             "positions": s.all("SELECT * FROM positions ORDER BY market, symbol"),

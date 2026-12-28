@@ -25,7 +25,7 @@ class MarketSettings(BaseModel):
     daily_loss_limit: float = Field(gt=0)
     max_positions: int = Field(ge=1, le=10)
     max_entries_per_day: int = Field(ge=1, le=10)
-    strategy: Literal["MOMENTUM", "BREAKOUT"] = "MOMENTUM"
+    strategy: Literal["AUTO", "MOMENTUM", "BREAKOUT"] = "AUTO"  # AUTO: see selector.py
     universe: Literal["ALL", "LIST"] | None = None  # None: the book's default (see Desk.settings)
     symbols: list[str] = Field(min_length=1, max_length=100)
 
