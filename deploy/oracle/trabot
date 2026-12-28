@@ -179,8 +179,9 @@ live() {
   local answer exposure
   case "${1:-}" in
     on)
-      [ -f "$APP/backend/app/auth.py" ] && [ -f "$APP/backend/app/stocks/live.py" ] \
-        || die "This version of Trabot cannot place real orders with a login. Install it first."
+      if [ ! -f "$APP/backend/app/auth.py" ] || [ ! -f "$APP/backend/app/stocks/live.py" ]; then
+        die "This version of Trabot cannot place real orders with a login. Install it first."
+      fi
       cat <<'T'
 This lets the stock desk place real Upstox orders with your money.
 Read docs/LIVE_TRADING.md first. You can lose money, and stops only work while
