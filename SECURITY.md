@@ -1,6 +1,6 @@
 # Security policy
 
-This is an early-stage trading software prototype. Do not deploy it with funded broker credentials or enable live trading.
+This is an early-stage trading software prototype. Do not enable live trading without the authenticator login and the checklist in `docs/LIVE_TRADING.md`.
 
 ## Secrets
 - Keep all credentials in local environment variables or an appropriate secret manager.

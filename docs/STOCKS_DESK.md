@@ -1,6 +1,6 @@
 # Stock desk: Indian and US stocks
 
-Paper trading only. No code in `backend/app/stocks/` can place a real order.
+Paper trading is the default. Real orders are a separate switch with its own books: see [LIVE_TRADING.md](LIVE_TRADING.md).
 
 **The strategies aren't proven.** In backtests neither beat simply holding the same stocks, and both lost money in India from 2018 to 2022. Use the desk to collect paper results, not as a reason to fund an account.
 

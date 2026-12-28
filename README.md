@@ -1,6 +1,6 @@
 # NSE AI Trading Desk — Development Release 2.0
 
-> **Status: development prototype only.** This repository is the v2.0 baseline, not a production release. Live order placement is disabled/unimplemented; `/api/orders/live` deliberately returns HTTP 501.
+> **Status: development prototype only.** This repository is the v2.0 baseline, not a production release. Paper trading is the default. The stock desk can place real Upstox orders once the owner enables it (see `docs/LIVE_TRADING.md`); it has not yet been tested against a real account. `/api/orders/live` returns HTTP 501.
 
 ## Repository conventions
 
@@ -13,7 +13,7 @@
 - The application starts in paper mode.
 - Upstox integration is a scaffold; do not assume production broker execution is implemented.
 - Autonomous scanner/scheduler, portfolio optimiser, continuous position monitor, broker fill reconciliation and production-grade recovery are incomplete.
-- Do not connect a funded account or enable live trading with this release.
+- Before connecting a funded account, complete the checklist in `docs/LIVE_TRADING.md`.
 - Never put credentials, OAuth tokens, passwords or client secrets in source control, screenshots or chat.
 
 ## Source baseline

@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY, idem_key TEXT NOT NULL UNIQUE, market TEXT NOT NULL, symbol TEXT NOT NULL,
   side TEXT NOT NULL CHECK (side IN ('BUY','SELL')), qty REAL NOT NULL, limit_price REAL,
-  status TEXT NOT NULL CHECK (status IN ('PROPOSED','APPROVED','FILLED','REJECTED','EXPIRED','CANCELLED')),
+  status TEXT NOT NULL CHECK (status IN ('PROPOSED','APPROVED','SENT','FILLED','REJECTED','EXPIRED','CANCELLED')),
   strategy TEXT, signal_day TEXT, session_day TEXT NOT NULL, stop_distance REAL, score REAL,
   rationale TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -58,13 +58,13 @@ def utcnow() -> str:
 
 
 class Store:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, extra_schema: str = ""):
         self.path = Path(path)
         self._local = threading.local()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as c:
             c.execute("PRAGMA journal_mode=WAL")
-            c.executescript(_SCHEMA)
+            c.executescript(_SCHEMA + extra_schema)
 
     @contextmanager
     def _connection(self):

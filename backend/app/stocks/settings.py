@@ -18,7 +18,7 @@ US_LIST = ("AAPL MSFT NVDA GOOGL AMZN META AVGO TSLA JPM V MA BAC UNH LLY JNJ AB
 
 
 class MarketSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     enabled: bool = True
     capital: float = Field(ge=1000, le=1e8)
     risk_per_trade: float = Field(gt=0)
@@ -47,7 +47,7 @@ class MarketSettings(BaseModel):
 
 
 class DeskSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     mode: Literal["SEMI", "AUTO"] = "SEMI"
     max_drawdown: float = Field(default=5000, gt=0)
     max_cost_to_risk: float = Field(default=0.25, ge=0.02, le=0.5)
