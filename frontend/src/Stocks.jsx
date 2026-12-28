@@ -106,7 +106,7 @@ export function StocksTab({call}){
         <li key={o.id}>{o.session_day} {o.symbol}: {STATUS[o.status]}{o.note?`. ${o.note}`:''}</li>)}</ul></details>}
     </section>
 
-    {shown.length>0&&<SettingsPanel key={d.mode+shown.length} d={d} codes={shown.map(m=>m.code)} save={saveSettings} busy={busy}/>}
+    <SettingsPanel key={d.mode} d={d} save={saveSettings} busy={busy}/>
   </>;
 }
 
@@ -199,7 +199,13 @@ function OutcomeForm({label,save,busy,zero}){
     <button disabled={busy||!(none||(Number(qty)>0&&Number(price)>0))} onClick={()=>save(Number(qty),none?0:Number(price))}>Record</button></div>;
 }
 
-function SettingsPanel({d,codes,save:send,busy}){
+function SettingsPanel(props){
+  const {d}=props,codes=Object.keys(d.live.markets).filter(c=>d.mode!=='LIVE'||d.live.markets[c].used);
+  // A market that joins the real book brings its own limits, so the form starts again.
+  return codes.length>0?<SettingsForm key={codes.join()} {...props} codes={codes}/>:null;
+}
+
+function SettingsForm({d,codes,save:send,busy}){
   const fresh=()=>JSON.parse(JSON.stringify(d.settings));
   const [f,setF]=useState(fresh);
   const set=(code,k,v)=>setF(p=>code?({...p,[code]:{...p[code],[k]:v}}):({...p,[k]:v}));
