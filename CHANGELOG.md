@@ -6,6 +6,7 @@
 - The Stocks tab checks every liquid stock on paper, not a fixed list of 35. The Options tab can analyse any NSE stock or index with options.
 - Fits a 1 GB server: the instrument list is read in pieces, and the Stocks tab and scanner share prices.
 - Tested the rules, and the stock desk's, on recent prices they had never seen. The stock desk's two strategies lost to buy-and-hold in India; see `docs/SCANNER.md`.
+- Stock desk fixes, for paper and real positions: a bonus issue pauses the position instead of selling it, a suspended stock no longer stops the rest of the market, and a passed error clears its alert.
 - The emergency kill switch halts the scanner too. `/api/health` reports `scanner_age_seconds`.
 
 ## Unreleased: real orders for the stock desk

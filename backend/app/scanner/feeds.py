@@ -13,7 +13,7 @@ from typing import Iterable
 
 import httpx
 
-from ..stocks.data import AlpacaUS, DataError, UpstoxIndia, _sane_book, instrument_rows
+from ..stocks.data import AlpacaUS, DataError, UpstoxIndia, _sane_book, instrument_rows, previous_close
 from ..stocks.markets import INDIA
 from ..stocks.strategies import Bar
 
@@ -32,6 +32,7 @@ class Tick:
     volume: float = 0.0
     lower: float | None = None  # circuit limits
     upper: float | None = None
+    previous: float | None = None  # the last session's close, adjusted for a split or bonus
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,8 @@ class IndiaFeed:
                 out[key] = Tick(
                     float(q["last_price"]), at, _num(bid), _num(ask), _num(day.get("open")), _num(day.get("high")), _num(day.get("low")),
                     float(q.get("volume") or day.get("volume") or 0),
-                    _num(q.get("lower_circuit_limit")), _num(q.get("upper_circuit_limit")))
+                    _num(q.get("lower_circuit_limit")), _num(q.get("upper_circuit_limit")),
+                    previous_close(q))
         return out
 
     def bars(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:

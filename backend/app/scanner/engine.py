@@ -58,6 +58,7 @@ BATCH = 60                       # symbols read per cycle, so a scan never holds
 LIQUID = {"IN": (1500, 20.0, 5e7), "US": (1000, 5.0, 0.0)}
 QUOTE_MAX_AGE = timedelta(seconds=120)
 JUMP = 0.30
+ADJUSTED = 0.08                  # the previous close changed by this much overnight: a split or bonus
 HISTORY = {"IN": 410, "US": 340}  # calendar days of bars
 MONTHLY_SESSIONS = 3             # monthly picks can be bought on the first few sessions of the month
 MONTHLY_MAX_GAP = 0.10
@@ -159,6 +160,7 @@ class Scanner:
             self.store.run("UPDATE paper_trades SET qty=?, entry=entry/?, stop=stop/?, high=high/?, last_close=?, "
                            "frozen=NULL WHERE id=?", qty, ratio, ratio, ratio,
                            self.store.get(f"suspect:{trade_id}", t["last_close"] / ratio), trade_id)
+            self.store.put(f"checked:{trade_id}", MARKETS[t["market"]].local_date(self.clock()).isoformat())
             self.store.clear(t["market"], f"frozen:{t['symbol']}")
 
     # ── money, in rupees ────────────────────────────────────────────────────
@@ -566,18 +568,47 @@ class Scanner:
                     problem = "an option leg has no two-sided price"
                 else:
                     now_legs = [{**g, "bid": b.bid, "ask": b.ask} for g, b in zip(legs[t["id"]], books)]
+            if t["legs"] and (problem or session.day.isoformat() > t["expiry"]) and self._settle(market, session, t, legs[t["id"]]):
+                self.store.clear(market.code, code)
+                continue
             if problem:
                 self.store.alert(market.code, code, f"{t['symbol']} stop can't be checked: {problem}", "ERROR")
                 continue
             self.store.clear(market.code, code)
             if now_legs:
                 price = now_legs[0]["bid"] - now_legs[1]["ask"]
-            elif t["frozen"] or (t["opened_day"] != session.day.isoformat() and abs(tick.price / t["last_close"] - 1) > JUMP):
+            elif t["frozen"] or (t["opened_day"] != session.day.isoformat() and (
+                    abs(tick.price / t["last_close"] - 1) > JUMP or self._adjusted(market, session, t, tick))):
                 self._freeze(t, tick.price)
                 continue
             else:
                 price = tick.price
             self._mark(market, session, t, price, tick, now_legs)
+
+    def _adjusted(self, market: Market, session: Session, t: dict, tick: Tick) -> bool:
+        """Whether the exchange changed the previous close, as it does for a bonus issue. A crash doesn't change it."""
+        if self.store.get(f"checked:{t['id']}") == session.day.isoformat():
+            return False  # you already answered today
+        state = self.store.get(f"scan:{market.code}") or {}
+        fresh = state.get("finished_at") and state["day"] == market.last_completed(session.open).day.isoformat()
+        return bool(fresh and tick.previous and abs(tick.previous / t["last_close"] - 1) > ADJUSTED)
+
+    def _settle(self, market: Market, session: Session, t: dict, legs: list[dict]) -> bool:
+        """Close an expired option trade at what the options were worth, from the underlying's close on expiry day.
+
+        NSE settles on the average of the last half hour, so the real amount can differ a little.
+        """
+        expiry = date.fromisoformat(t["expiry"])
+        if session.day <= expiry:
+            return False
+        bars = self.feeds[market.code].bars({t["symbol"]: t["key"]}, expiry, expiry).get(t["symbol"])
+        if not bars:
+            return False
+        worth = [max(0.0, (bars[-1].close - g["strike"]) * (1 if g["kind"] == "CE" else -1)) for g in legs]
+        at_expiry = [{**g, "bid": w, "ask": w} for g, w in zip(legs, worth)]
+        self._mark(market, session, {**t, "exit_reason": f"Expired with {t['symbol']} at {bars[-1].close:.2f}"},
+                   worth[0] - worth[1], Tick(bars[-1].close, market.session(expiry).close), at_expiry)
+        return True
 
     def _mark(self, market: Market, session: Session, t: dict, price: float, tick: Tick, legs: list[dict] | None) -> None:
         side, minute = t["direction"], self._minute(session)

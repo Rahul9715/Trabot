@@ -42,6 +42,13 @@ class Quote:
     source: str
     bid: float | None = None
     ask: float | None = None
+    previous: float | None = None  # the last session's close, adjusted by the exchange for a split or bonus
+
+
+def previous_close(q: dict) -> float | None:
+    """From an Upstox quote, where net_change is the move since the previous close."""
+    change = q.get("net_change")
+    return None if change is None else (float(q["last_price"]) - float(change) or None)
 
 
 class StockData(Protocol):
@@ -193,7 +200,7 @@ class UpstoxIndia:
             depth = q.get("depth") or {}
             bid, ask = (((depth.get(side) or [{}])[0]).get("price") for side in ("buy", "sell"))
             out[symbol] = Quote(float(q["last_price"]), datetime.fromtimestamp(int(traded) / 1000, timezone.utc),
-                                "Upstox", *_sane_book(bid, ask))
+                                "Upstox", *_sane_book(bid, ask), previous_close(q))
         return out
 
 

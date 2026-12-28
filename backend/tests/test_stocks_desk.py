@@ -44,6 +44,7 @@ def trend(last: date, n=420, start=100.0, step=0.4, volume=1e6) -> list[Bar]:
 class FakeData:
     def __init__(self, clock):
         self.clock, self.bars, self.prices, self.age, self.error = clock, {}, {}, timedelta(seconds=5), None
+        self.previous = {}
 
     def configured(self):
         return None
@@ -54,7 +55,7 @@ class FakeData:
         return {s: [b for b in self.bars[s] if b.day <= end] for s in symbols if s in self.bars}
 
     def quotes(self, symbols):
-        return {s: Quote(self.prices[s], self.clock() - self.age, "test") for s in symbols if s in self.prices}
+        return {s: Quote(self.prices[s], self.clock() - self.age, "test", previous=self.previous.get(s)) for s in symbols if s in self.prices}
 
 
 class FakeFx:
@@ -548,3 +549,45 @@ def test_a_suspended_stock_doesnt_stop_the_rest_of_the_market(world):
     bars["BBB"] = trend(date(2027, 1, 7), step=0.2)
     world.go("2027-01-07T17:00:00+05:30")
     assert "noprice:AAA" not in world.alerts() and world.position()["last_close"] != close
+
+
+def test_a_bonus_issue_pauses_the_position_but_a_crash_sells(world):
+    world.buy()
+    for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+        world.data["IN"].bars[s] = trend(date(2027, 1, 5), step=step)
+    world.go("2027-01-05T17:00:00+05:30")
+    close, stop = world.position()["last_close"], world.position()["stop"]
+    data = world.data["IN"]
+    data.prices["AAA"] = data.previous["AAA"] = close * 0.75  # 1:3 bonus: the exchange lowers the previous close too
+    world.go("2027-01-06T09:16:00+05:30")
+    assert data.prices["AAA"] < stop and "may be a split" in world.position()["frozen"]
+    world.desk.resolve_split("IN", "AAA", 1)  # you say it was no bonus: don't ask again today
+    data.prices["AAA"] = close * 0.74
+    world.go("2027-01-06T09:17:00+05:30")
+    assert world.position() is None or not world.position()["frozen"]
+
+
+def test_a_real_crash_still_hits_the_stop(world):
+    world.buy()
+    for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+        world.data["IN"].bars[s] = trend(date(2027, 1, 5), step=step)
+    world.go("2027-01-05T17:00:00+05:30")
+    close = world.position()["last_close"]
+    world.data["IN"].previous["AAA"], world.data["IN"].prices["AAA"] = close, close * 0.75
+    world.go("2027-01-06T09:16:00+05:30")
+    assert world.position() is None
+
+
+def test_a_passing_error_clears_when_the_next_cycle_works(world, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(world.desk, "_fund", lambda *a: 1 / 0)
+        world.go("2027-01-05T11:00:00+05:30")
+    assert "cycle" in world.alerts()
+    world.go("2027-01-05T11:01:00+05:30")
+    assert "cycle" not in world.alerts()
+
+
+def test_upstox_previous_close_comes_from_the_net_change():
+    from app.stocks.data import previous_close
+    assert previous_close({"last_price": 75.0, "net_change": -1.0}) == 76.0
+    assert previous_close({"last_price": 75.0}) is None

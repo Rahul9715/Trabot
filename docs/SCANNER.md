@@ -47,7 +47,10 @@ total than the real account would hold.
 - One setup can open at most one trade, enforced by the database.
 - A price older than two minutes never opens or closes a trade. An alert says the stop can't be checked.
 - An entry needs a working audit ledger. An exit doesn't.
-- A 30% overnight jump pauses the trade until you say whether it was a split.
+- A 30% overnight jump, or a previous close that the exchange has changed by more than 8%, pauses the trade until
+  you say whether it was a split or bonus. The second check only works for Indian stocks.
+- An option trade that can't be sold before expiry is closed at what the options were worth, from the underlying's
+  closing price that day. NSE settles on the last half hour's average, so the real amount can differ a little.
 - Each style stops for the day at the daily loss limit, and stops completely at the drawdown limit.
   Monthly picks stop at 45% below their best instead, because they fell 30% to 40% in every version tested.
 - The dashboard's emergency kill switch halts the scanner too.

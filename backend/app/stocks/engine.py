@@ -41,6 +41,7 @@ QUOTE_MAX_AGE = timedelta(seconds=120)
 FX_MAX_AGE = timedelta(days=5)          # covers a long weekend
 FX_REFRESH = timedelta(hours=6)
 JUMP = 0.30                             # a bigger move than this looks like a split
+ADJUSTED = 0.08                         # the previous close changed by this much overnight: a split or bonus
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
 LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
@@ -198,6 +199,7 @@ class Desk:
                 if qty != p["qty"]:
                     c.execute("INSERT INTO splits (market,symbol,qty_delta,ratio,at) VALUES (?,?,?,?,?)",
                               (market, symbol, qty - p["qty"], ratio, utcnow()))
+            self.store.put(f"checked:{market}:{symbol}", MARKETS[market].local_date(self.clock()).isoformat())
             self.store.clear(market, f"frozen:{symbol}")
 
     def _position(self, market: str, symbol: str) -> dict:
@@ -294,6 +296,7 @@ class Desk:
             except Exception as e:
                 self._fail(code, "cycle", e)
                 return
+            self.store.clear(code, "cycle")
             # Separate steps, so a failed scan can never stop position protection.
             for name, step in (("quotes", lambda: self._trade(market, session) if session else None),
                                ("scan", lambda: self._scan_if_due(market)),
@@ -505,7 +508,7 @@ class Desk:
         if p["frozen"]:
             self.store.put(f"suspect:{code}:{symbol}", q.price)
             return
-        if abs(q.price / p["last_close"] - 1) > JUMP:
+        if abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
             self._freeze(p, q.price)
             return
         self.store.run("UPDATE positions SET mark=?, mark_at=? WHERE market=? AND symbol=?",
@@ -513,6 +516,18 @@ class Desk:
         reason = p["exit_reason"] or (f"Stop hit at {p['stop']:.2f}" if q.price <= p["stop"] else None)
         if reason:
             self._sell(market, p, q, reason)
+
+    def _adjusted(self, market: Market, p: dict, q: Quote) -> bool:
+        """Whether the exchange changed the previous close, as it does for a bonus issue. A crash doesn't change it."""
+        today = market.local_date(self.clock())
+        if not q.previous or market.local_date(datetime.fromisoformat(p["opened_at"])) == today:
+            return False
+        if self.store.get(f"checked:{market.code}:{p['symbol']}") == today.isoformat():
+            return False  # you already answered today
+        scanned = self.store.one("SELECT MAX(session_day) d FROM scans WHERE market=?", market.code)["d"]
+        if scanned != market.last_completed(market.session(today).open).day.isoformat():
+            return False  # the saved close is older than the quote's
+        return abs(q.previous / p["last_close"] - 1) > ADJUSTED
 
     def _freeze(self, p: dict, price: float) -> None:
         """Pause a position. Its value stays at the last trusted price, so a split can't fake a loss."""

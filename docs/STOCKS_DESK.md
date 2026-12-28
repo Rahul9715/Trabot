@@ -59,7 +59,7 @@ Frankfurter FX ─┘                 │
 | Two copies running | A 90-second lease lets one process trade |
 | One market's data fails | Markets run separately, and a failed scan can't stop stop-loss checks |
 | Old or missing price | No fill. An unprotected position raises an alert |
-| Split mistaken for a crash | A move over 30% pauses the position until you confirm the ratio |
+| Split mistaken for a crash | A move over 30%, or a previous close the exchange changed by more than 8% (India only, as in a bonus issue), pauses the position until you confirm the ratio |
 | Audit ledger fails | No new entries. Exits still run and raise an alert |
 | Unknown trading calendar | Fails closed |
 

@@ -570,6 +570,38 @@ def test_option_exits_at_target_stop_and_expiry(world):
     assert done["pnl"] == pytest.approx((done["exit"] - t["entry"]) * 65 - t["entry_charges"] - done["exit_charges"])
 
 
+def test_an_option_leg_without_a_bid_is_settled_after_expiry(world):
+    t = option_trade(world)[0]
+    long, short = json.loads(t["legs"])
+    feed = world.feeds["IN"]
+    feed.live[long["key"]].update(bid=None)
+    world.cycle("2027-02-09T15:20:00+05:30")
+    assert world.trades(id=t["id"])[0]["closed_at"] is None
+    world.cycle("2027-02-10T09:20:00+05:30")  # expired, but the closing price isn't available yet
+    assert world.trades(id=t["id"])[0]["closed_at"] is None and f"unprotected:{t['id']}" in world.alerts()
+    feed.history["NIFTY"] = [*feed.history["NIFTY"], Bar(date(2027, 2, 9), 0, 0, 0, long["strike"] + 50, 0)]
+    world.cycle("2027-02-10T09:21:00+05:30")
+    done = world.trades(id=t["id"])[0]
+    assert done["exit"] == 50 and done["exit_reason"].startswith("Expired with NIFTY") and done["pnl"] < 0
+    assert f"unprotected:{t['id']}" not in world.alerts()
+
+
+def test_a_bonus_issue_pauses_the_trade(world):
+    t = bought(world)[0]
+    feed = world.feeds["IN"]
+    for s in feed.history:
+        feed.history[s] = series(NEXT, step=0.05 + int(s[1:]) * 0.01) if s != "NIFTY" else series(NEXT, start=20000, step=20)
+    for x in feed.live.values():
+        x["at"] = at("2027-02-01T15:29:00+05:30")
+    world.cycle("2027-02-01T17:00:00+05:30", times=2)
+    for x in feed.live.values():
+        x.pop("at")
+    close = world.trades(id=t["id"])[0]["last_close"]
+    feed.live[t["key"]].update(price=close * 0.75, previous=close * 0.75)
+    world.cycle("2027-02-02T09:16:00+05:30")
+    assert world.trades(id=t["id"])[0]["frozen"] and not world.trades(id=t["id"])[0]["closed_at"]
+
+
 def test_option_target(world):
     t = option_trade(world)[0]
     long, short = json.loads(t["legs"])
