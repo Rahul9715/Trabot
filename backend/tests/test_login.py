@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app import audit, auth, main
+from app import audit, auth, config, main
+from app.stocks import api
 
 pytestmark = pytest.mark.real_login
 PASSWORD = "copper lantern orbit 58"
@@ -15,6 +16,8 @@ PASSWORD = "copper lantern orbit 58"
 @pytest.fixture
 def clock(monkeypatch, tmp_path):
     monkeypatch.setattr(audit, "DB_PATH", tmp_path / "audit.db")
+    monkeypatch.setattr(config, "STOCKS_DB_PATH", str(tmp_path / "stocks.db"))
+    monkeypatch.setattr(api, "_desk", None)
     now = {"t": time.time()}
     monkeypatch.setattr(auth, "_clock", lambda: now["t"])
     return now
@@ -61,7 +64,7 @@ def test_every_route_needs_a_login_except_the_listed_ones(clock):
     assert checked > 35
     for path in ("/docs", "/openapi.json", "/nothing", "/api//status", "/api/health/"):
         assert client.get(path, follow_redirects=False).status_code == 401
-    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status"}
+    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds"}
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/market") as ws:
             ws.receive_json()
@@ -235,3 +238,13 @@ def test_selling_and_stopping_never_wait_for_the_audit_ledger():
         assert main.works_without_audit("POST", path)
     for path in ("/api/orders/paper", "/api/stocks/live/on", "/api/stocks/positions/IN/SBIN/split", "/api/config"):
         assert not main.works_without_audit("POST", path)
+
+
+def test_health_shows_a_stalled_stock_engine(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(config, "STOCKS_DB_PATH", str(tmp_path / "stocks.db"))
+    monkeypatch.setattr(config, "STOCKS_ENGINE_ENABLED", True)
+    monkeypatch.setattr(api, "_desk", None)
+    api.desk().store.put("heartbeat:IN", (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat())
+    ages = new_client().get("/api/health").json()["stock_engine_age_seconds"]
+    assert 600 <= ages["IN"] < 610 and ages["US"] is None

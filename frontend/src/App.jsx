@@ -2,11 +2,13 @@ import React,{useEffect,useState,useMemo} from 'react';
 import {call} from './api.js';
 import {OptionsTab,Sources} from './Options.jsx';
 import {BacktestTab} from './Backtest.jsx';
+import {StocksTab} from './Stocks.jsx';
 import {Activity,ShieldCheck,RadioTower,BrainCircuit,Power,RefreshCw,AlertTriangle,
         Bot,Globe,LockKeyhole,Settings,FlaskConical,X,Filter,Zap,CheckSquare} from 'lucide-react';
 
 const TABS=[
   {id:'dashboard',label:'Dashboard'},
+  {id:'stocks',label:'Stocks'},
   {id:'trades',label:'Trades'},
   {id:'suggestions',label:'Suggested Trades'},
   {id:'options',label:'Options'},
@@ -318,12 +320,12 @@ export default function App(){
       </button>)}
     </nav>
 
-    <section className="stats">
+    {tab!=='stocks'&&<section className="stats">
       <Metric title="Starting capital" value={'₹'+(account.starting_capital||100000).toLocaleString('en-IN')}/>
       <Metric title="Daily P&L (incl. open)" value={'₹'+(account.daily_pnl||0).toLocaleString('en-IN')} red={(account.daily_pnl||0)<0}/>
       <Metric title="Open positions" value={account.open_positions??0}/>
       <Metric title="Candidates pending" value={pendingCandidates.length}/>
-    </section>
+    </section>}
 
     {error&&<div className="error"><AlertTriangle size={16}/>{error}</div>}
     {notice&&<div className="notice">{notice}</div>}
@@ -572,6 +574,7 @@ export default function App(){
     </>}
 
     {/* ── TRADES TAB ── */}
+    {tab==='stocks'&&<StocksTab call={call}/>}
     {tab==='options'&&<OptionsTab call={call}/>}
     {tab==='backtest'&&<BacktestTab call={call}/>}
 

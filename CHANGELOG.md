@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased: stock desk for India and the US
+- Added a paper desk for NSE and US stocks (`backend/app/stocks/`, Stocks tab, `/api/stocks`): daily momentum and breakout signals, approval or automatic mode, trailing stops, and per-market limits.
+- Orders, fills, cash and positions survive a restart and are checked against the fill history on start.
+- Rupee and dollar accounts are separate, with real broker charges, next-day settlement and a USD/INR rate.
+- Added a portfolio backtest that runs the same rules. Neither strategy showed a reliable edge; see `docs/STOCKS_DESK.md`.
+- The emergency kill switch also halts the stock desk. Live orders remain HTTP 501.
+
 ## 2.0.0 — Development milestone
 - Added SQLite append-only audit ledger with SHA-256 hash chaining and integrity verification endpoint.
 - Added audit records for candidate creation/decisions, AI research, bot controls, paper orders and paper trade closure/modification.

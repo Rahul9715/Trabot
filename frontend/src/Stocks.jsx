@@ -1,0 +1,149 @@
+import React,{useCallback,useEffect,useState} from 'react';
+
+const money=(n,cur)=>n==null?'—':(cur==='USD'?'$':'₹')+Math.abs(Number(n)).toLocaleString(cur==='USD'?'en-US':'en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const signed=(n,cur)=>n==null?'—':(n<0?'−':'+')+money(n,cur);
+const tone=n=>n==null||Math.abs(n)<0.005?'':n<0?'red':'green-text';
+const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
+const CUR={IN:'INR',US:'USD'};
+const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
+const FIELDS=[
+  ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹)',50],['daily_loss_limit','Daily loss limit (₹)',50],
+  ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
+];
+
+export function StocksTab({call}){
+  const [d,setD]=useState(null);
+  const [err,setErr]=useState('');
+  const [note,setNote]=useState('');
+  const [busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{
+    try{setD(await call('/api/stocks/overview'));}catch(e){setErr(e.message);}
+  },[]);
+  useEffect(()=>{load();const t=setInterval(load,4000);return()=>clearInterval(t)},[load]);
+  async function act(path,body,done,method='POST'){
+    setBusy(true);setErr('');setNote('');
+    try{await call('/api/stocks'+path,method,body??{});setNote(done);await load();return true;}
+    catch(e){setErr(e.message);return false;}finally{setBusy(false)}
+  }
+  if(!d) return <section className="panel">{err?<div className="error">{err}</div>:<p className="muted">Loading the stock desk…</p>}</section>;
+
+  const auto=d.settings.mode==='AUTO';
+  const waiting=d.orders.filter(o=>o.status==='PROPOSED'||o.status==='APPROVED');
+  const past=d.orders.filter(o=>!waiting.includes(o));
+  return <>
+    {err&&<div className="error" role="alert">{err}</div>}
+    {note&&<div className="notice" role="status">{note}</div>}
+
+    <section className="panel">
+      <div className="control-row">
+        <div>
+          <b>Stock desk is {d.halted?'halted':d.on?'on':'off'}</b> <span className="pill green">Paper money</span>
+          <p className="muted">{d.halted?d.halted+'. Open positions are still protected by their stops.'
+            :!d.on?'Off means no new trades. Open positions are still protected by their stops.'
+            :auto?'Automatic: it places its own paper trades within your limits.'
+            :'Approval: it suggests trades after each close, and you approve them.'}</p>
+        </div>
+        <div className="actions">
+          <select className="mode-select stock-mode" aria-label="Trading mode" value={d.settings.mode} disabled={busy}
+            onChange={e=>act('/settings',{mode:e.target.value},e.target.value==='AUTO'?'Automatic mode is on.':'Approval mode is on.','PATCH')}>
+            <option value="SEMI">Approval: I approve each trade</option><option value="AUTO">Automatic: trade within my limits</option>
+          </select>
+          {d.halted?<button disabled={busy} onClick={()=>act('/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
+            :<button className={d.on?'secondary':''} disabled={busy} onClick={()=>act('/switch',{on:!d.on},d.on?'Desk turned off.':'Desk turned on.')}>{d.on?'Turn off':'Turn on'}</button>}
+          {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Desk halted. Waiting trades were cancelled.')}>Halt now</button>}
+        </div>
+      </div>
+      {d.alerts.length>0&&<ul className="stock-alerts">{d.alerts.map(a=><li key={a.market+a.code} className={a.level==='ERROR'?'bad':''}>
+        <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
+    </section>
+
+    <div className="stock-markets">{d.markets.map(m=><MarketCard key={m.code} m={m} fx={d.fx}/>)}</div>
+
+    <section className="panel">
+      <div className="panel-title"><span>Trades waiting ({waiting.length})</span></div>
+      {waiting.length===0?<p className="muted">None. The desk looks for trades after each market closes, for the next morning's open.</p>:
+      <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Why</th><th>Quantity</th><th>Pay up to</th><th>For session</th><th>Status</th><th></th></tr></thead>
+      <tbody>{waiting.map(o=><tr key={o.id}>
+        <td><b>{o.symbol}</b><div className="muted small">{o.market==='IN'?'India':'US'}</div></td>
+        <td className="why">{o.rationale}</td><td>{o.qty}</td><td>{money(o.limit_price,CUR[o.market])}</td><td>{o.session_day}</td>
+        <td>{STATUS[o.status]}{o.note&&<div className="muted small">{o.note}</div>}</td>
+        <td><div className="actions">
+          {o.status==='PROPOSED'&&<button disabled={busy||!d.on} onClick={()=>act(`/orders/${o.id}/decision`,{approve:true},`${o.symbol} approved.`)}>Approve</button>}
+          <button className="secondary" disabled={busy} onClick={()=>act(`/orders/${o.id}/decision`,{approve:false},`${o.symbol} declined.`)}>Decline</button></div></td>
+      </tr>)}</tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-title"><span>Open positions ({d.positions.length})</span></div>
+      {d.positions.length===0?<p className="muted">No open positions.</p>:
+      <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Last price</th><th>Stop</th><th>P&amp;L before exit costs</th><th></th></tr></thead>
+      <tbody>{d.positions.map(p=>{const c=CUR[p.market],pnl=(p.mark-p.entry)*p.qty-p.entry_charges;return <tr key={p.market+p.symbol}>
+        <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
+        <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}</td>
+        <td className={tone(pnl)}>{signed(pnl,c)}</td>
+        <td>{p.frozen?<SplitForm p={p} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
+          :<button className="secondary" disabled={busy} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/close`,{},`${p.symbol} will be sold at the next live price.`)}>Sell</button>}</td>
+      </tr>})}</tbody></table></div>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-title"><span>Closed trades ({d.trades.length})</span></div>
+      {d.trades.length===0?<p className="muted">No closed trades yet.</p>:
+      <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Sold at</th><th>Costs</th><th>Net P&amp;L</th><th>Why it closed</th><th>Closed</th></tr></thead>
+      <tbody>{d.trades.map(t=>{const c=CUR[t.market];return <tr key={t.id}><td><b>{t.symbol}</b></td><td>{t.qty}</td><td>{money(t.entry,c)}</td><td>{money(t.exit,c)}</td>
+        <td>{money(t.charges,c)}</td><td className={tone(t.net)}>{signed(t.net,c)}</td><td>{t.reason}</td><td>{when(t.closed_at)}</td></tr>})}</tbody></table></div>}
+      {past.length>0&&<details className="sources"><summary>Earlier suggestions ({past.length})</summary><ul className="small">{past.map(o=>
+        <li key={o.id}>{o.session_day} {o.symbol}: {STATUS[o.status]}{o.note?`. ${o.note}`:''}</li>)}</ul></details>}
+    </section>
+
+    <SettingsPanel d={d} act={act} busy={busy}/>
+  </>;
+}
+
+function MarketCard({m,fx}){
+  const a=m.account,c=a.currency,s=m.last_scan;
+  return <section className="panel">
+    <div className="panel-title"><span>{m.name}</span><span className={'pill '+(m.is_open?'green':'')}>{m.is_open?'Open':'Closed'}</span></div>
+    <p className="muted small">{m.is_open?`Closes ${when(m.closes_at)}`:`Opens ${when(m.opens_at)}`} your time{m.locked_today?' · Daily loss limit reached, no new trades today':''}</p>
+    <div className="kv"><span>Value</span><b>{money(a.equity,c)}{c==='USD'&&a.equity_inr!=null&&<span className="muted small"> ({money(a.equity_inr)})</span>}</b></div>
+    <div className="kv"><span>Total P&amp;L after costs</span><b className={tone(a.pnl)}>{signed(a.pnl,c)}</b></div>
+    <div className="kv"><span>P&amp;L since last close</span><b className={tone(m.day_pnl)}>{signed(m.day_pnl,c)}</b></div>
+    <div className="kv"><span>Cash ready to use</span><b>{money(a.settled_cash,c)}</b></div>
+    {c==='USD'&&<p className="muted small">{fx?`$1 = ₹${fx.rate.toFixed(2)} (${fx.source}, ${fx.day})`:'Waiting for a USD/INR rate before adding dollars.'}</p>}
+    <p className="muted small">{s?`Last check ${s.day}: ${s.checked} stocks, ${s.above_trend_pct}% in an uptrend, ${s.signals} signals. ${!s.healthy?'Fewer than half are in an uptrend, so no new trades.':s.note||''}`:'No scan yet.'}</p>
+    {s&&Object.keys(s.refused||{}).length>0&&<details className="sources"><summary>Skipped signals</summary><ul className="small">{Object.entries(s.refused).map(([k,v])=><li key={k}>{k}: {v}</li>)}</ul></details>}
+  </section>;
+}
+
+function SplitForm({p,act,busy}){
+  const [ratio,setRatio]=useState('');
+  return <div className="split-form"><p className="small red">{p.frozen}</p>
+    <label className="small">New shares for each old share (1 = no split) <input type="number" min="0.01" step="any" value={ratio} onChange={e=>setRatio(e.target.value)}/></label>
+    <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/split`,{ratio:Number(ratio)},`${p.symbol} is active again.`)}>Confirm</button></div>;
+}
+
+function SettingsPanel({d,act,busy}){
+  const fresh=()=>JSON.parse(JSON.stringify(d.settings));
+  const [f,setF]=useState(fresh);
+  const set=(code,k,v)=>setF(p=>code?({...p,[code]:{...p[code],[k]:v}}):({...p,[k]:v}));
+  async function save(){
+    const market=c=>({...f[c],...Object.fromEntries(FIELDS.map(([k])=>[k,Number(f[c][k])])),
+      symbols:Array.isArray(f[c].symbols)?f[c].symbols:f[c].symbols.split(/[\s,]+/).filter(Boolean)});
+    await act('/settings',{max_drawdown:Number(f.max_drawdown),max_cost_to_risk:Number(f.max_cost_to_risk),IN:market('IN'),US:market('US')},'Settings saved.','PATCH');
+  }
+  const field=(label,value,onChange,step)=><div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} onChange={e=>onChange(e.target.value)}/></label></div>;
+  return <section className="panel">
+    <div className="panel-title"><span>Limits and watchlists</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
+    <div className="config-grid">
+      {field('Halt everything after losing this much from the peak (₹)',f.max_drawdown,v=>set(null,'max_drawdown',v),500)}
+      {field('Skip a trade if costs exceed this share of its risk (0.25 = 25%)',f.max_cost_to_risk,v=>set(null,'max_cost_to_risk',v),0.05)}
+    </div>
+    <div className="stock-markets">{['IN','US'].map(c=><fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
+      <label className="toggle-row"><input type="checkbox" checked={f[c].enabled} onChange={e=>set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
+      {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
+      <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>
+        {Object.entries(d.strategies).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
+      <div className="config-field"><label>Watchlist<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>
+    </fieldset>)}</div>
+  </section>;
+}
