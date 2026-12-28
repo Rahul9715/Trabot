@@ -231,6 +231,12 @@ export default function App(){
 
   const tickRows=Object.entries(ticks).map(([k,v])=>({key:k,ltp:v.ltp,received:v.received_at}));
   const ready=status.readiness?.ready;
+  const checks=status.readiness?.checks||{};
+  const feedClosed=status.readiness?.feed_state==='MARKET_CLOSED';
+  const onlyMarketClosed=feedClosed&&Object.entries(checks).every(([k,v])=>v||k==='market_feed_connected_and_fresh');
+  const opensAt=status.readiness?.market_opens_at&&new Date(status.readiness.market_opens_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})+' IST';
+  const feedLabel={LIVE:'Market feed live',MARKET_CLOSED:'Market feed connected, NSE closed',WAITING:'Market feed connected, waiting for prices',
+    DISCONNECTED:'Market feed connecting',NO_TOKEN:'Market feed needs an Upstox token'}[status.readiness?.feed_state];
   const openOrders=orders.filter(o=>o.status==='OPEN');
   const closedOrders=orders.filter(o=>o.status!=='OPEN');
   const pendingCandidates=candidates.filter(c=>c.status==='PENDING');
@@ -331,11 +337,13 @@ export default function App(){
         </div>}
         <div className="readiness">
           <div className={'ready-dot '+(ready?'on':'')}></div>
-          <div><b>System status: {ready?'READY':status.bot_enabled?'CHECKS PENDING':'STOPPED'}</b>
-            <p className="muted">READY requires agent ON, fresh market feed, refreshed global intelligence and kill switch released.</p></div>
+          <div><b>System status: {ready?'READY':!status.bot_enabled?'STOPPED':onlyMarketClosed?'WAITING FOR NSE TO OPEN':'CHECKS PENDING'}</b>
+            <p className="muted">{onlyMarketClosed?`Everything else is set. NSE opens ${opensAt||'at the next session'}.`:'READY requires agent ON, live NSE prices, fresh global intelligence and kill switch released. The feed and intelligence update by themselves.'}</p></div>
         </div>
         <div className="checks">
-          {Object.entries(status.readiness?.checks||{}).map(([k,v])=><span className={'check '+(v?'ok':'pending')} key={k}>{v?'✓':'○'} {k.replaceAll('_',' ')}</span>)}
+          {Object.entries(checks).map(([k,v])=>{
+            const feed=k==='market_feed_connected_and_fresh', closed=feed&&feedClosed;
+            return <span className={'check '+(v?'ok':closed?'idle':'pending')} key={k}>{v?'✓':closed?'–':'○'} {(feed&&feedLabel)||k.replaceAll('_',' ')}</span>})}
         </div>
       </section>
 
@@ -345,9 +353,9 @@ export default function App(){
       <section className="grid">
         <div className="panel">
           <div className="panel-title"><RadioTower/> NSE market feed
-            <button onClick={connectFeed} disabled={busy}>Connect feed</button>
+            <button className="secondary" onClick={connectFeed} disabled={busy}>Reconnect</button>
           </div>
-          <p className="muted">Upstox V3 stream. READY requires fresh ticks within {strat.stale_tick_seconds||5}s.</p>
+          <p className="muted">Connects by itself, during and after market hours. READY needs a price from the last 10 seconds while NSE is open.</p>
           <table><thead><tr><th>Instrument</th><th>LTP</th><th>Received (UTC)</th></tr></thead>
           <tbody>{tickRows.length?tickRows.map(x=><tr key={x.key}><td>{x.key}</td><td>₹{x.ltp}</td><td>{x.received}</td></tr>):<tr><td colSpan="3">No ticks received yet</td></tr>}</tbody></table>
         </div>
@@ -500,7 +508,7 @@ export default function App(){
         </div>
         {status.ai_provider&&<div className="provider-tag">Provider: {status.ai_provider}{status.ai_model?` · ${status.ai_model}`:''}{status.web_search?' · Web search enabled':''}</div>}
         <textarea value={context} onChange={e=>setContext(e.target.value)} placeholder="Optional context, watchlist, or specific concerns…" rows="3"/>
-        {research?<pre className="research-output">{research}</pre>:<p className="muted">No intelligence brief yet. Refresh to pass the READY check.</p>}
+        {research?<pre className="research-output">{research}</pre>:<p className="muted">No intelligence brief yet. It refreshes by itself while the agent is on.</p>}
         <div className="muted small">Last refresh: {status.readiness?.intelligence_last_update||'Never'} · Window: 60 min</div>
       </section>
 

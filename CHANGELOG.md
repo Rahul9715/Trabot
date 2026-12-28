@@ -33,6 +33,11 @@
 - Added a portfolio backtest that runs the same rules. Neither strategy showed a reliable edge; see `docs/STOCKS_DESK.md`.
 - The emergency kill switch also halts the stock desk. Live orders remain HTTP 501.
 
+## Unreleased: feed and intelligence look after themselves
+- The NSE price feed connects on start and reconnects by itself, using `UPSTOX_ANALYTICS_TOKEN`. Global intelligence refreshes by itself while the agent is on.
+- While NSE is closed, the feed check says so instead of flickering. READY now needs the market to be open, so an old price sent on connecting no longer counts as live.
+- The Upstox SDK skipped certificate checks on the price stream. Trabot now turns them on.
+
 ## 2.0.0 — Development milestone
 - Added SQLite append-only audit ledger with SHA-256 hash chaining and integrity verification endpoint.
 - Added audit records for candidate creation/decisions, AI research, bot controls, paper orders and paper trade closure/modification.

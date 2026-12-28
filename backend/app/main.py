@@ -12,7 +12,7 @@ from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
-from . import auth, llm, searxng
+from . import auth, keeper, llm, searxng
 from .security import SecurityMiddleware
 from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
@@ -30,6 +30,8 @@ import asyncio as _asyncio
 async def _lifespan(app):
     from .strategy import run_strategies
     auth.announce_setup()
+    helper = keeper.Keeper(lambda: refresh_intelligence(IntelligenceRefresh()))
+    helper.start()
     async def _loop():
         while True:
             try:
@@ -45,6 +47,7 @@ async def _lifespan(app):
     task.cancel()
     await _asyncio.to_thread(scanner_api.stop)
     await _asyncio.to_thread(stocks_api.stop)
+    await _asyncio.to_thread(helper.stop)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
@@ -83,13 +86,8 @@ def readiness():
             intel_ok = intel_age <= INTELLIGENCE_MAX_AGE_MINUTES * 60
         except Exception:
             pass
-    feed_ok = bool(state.connected and state.last_feed_at)
-    if feed_ok:
-        try:
-            feed_age = (now - datetime.fromisoformat(state.last_feed_at)).total_seconds()
-            feed_ok = feed_age <= 10
-        except Exception:
-            feed_ok = False
+    feed_now = keeper.feed_status(now)
+    feed_ok = feed_now["state"] == "LIVE"
     audit_ok = audit_health()["available"]
     ready = bool(state.bot_enabled and intel_ok and feed_ok and audit_ok and not state.kill_switch and not state.daily_loss_lock)
     return {
@@ -104,6 +102,8 @@ def readiness():
             "audit_ledger_available": audit_ok
         },
         "intelligence_age_seconds": round(intel_age, 1) if intel_age is not None else None,
+        "feed_state": feed_now["state"],
+        "market_opens_at": feed_now["opens_at"],
         "feed_last_update": state.last_feed_at,
         "intelligence_last_update": state.intelligence_updated_at
     }
@@ -199,7 +199,7 @@ def bot_control(c: BotControl):
     state.bot_status = "STARTING"
     state.kill_switch = False
     return {"bot_enabled": True, "status": "STARTING",
-            "message": "Bot started. It will show READY only after fresh market feed and global intelligence checks pass."}
+            "message": "Bot started. It shows READY while the market is open and every check passes. Global intelligence refreshes by itself."}
 
 @app.post("/api/autonomy")
 def autonomy(c: AutonomyConfig):

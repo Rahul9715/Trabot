@@ -13,7 +13,7 @@ header{display:flex;justify-content:space-between;align-items:center;margin-bott
 .ready-dot.on{background:#35c77b;box-shadow:0 0 12px #35c77b}
 .checks{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .check{font-size:11px;padding:6px 9px;border-radius:20px;text-transform:capitalize}
-.check.ok{background:#123c2b;color:#83e1ad}.check.pending{background:#3b2b12;color:#ffd18a}
+.check.ok{background:#123c2b;color:#83e1ad}.check.pending{background:#3b2b12;color:#ffd18a}.check.idle{background:#243049;color:#b9c6dd}
 .autonomy-form{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-top:18px}
 .autonomy-form label{display:flex;flex-direction:column;gap:7px;color:#c5d0e1;font-size:12px;flex:1;max-width:340px}
 .autonomy-form input{background:#0b1220;border:1px solid #40516d;border-radius:8px;color:#fff;padding:11px}
@@ -37,6 +37,7 @@ textarea,.autonomy-form input,.readiness,.research-output{background:var(--surfa
 :root[data-theme="light"] .error{background:#fff0f1;color:#9b1c2a}
 :root[data-theme="light"] .check.ok{background:#e3f7eb;color:#17643a}
 :root[data-theme="light"] .check.pending{background:#fff4dc;color:#805400}
+:root[data-theme="light"] .check.idle{background:#e8edf5;color:#3d4a61}
 :root[data-theme="light"] .amber{background:#fff4dc;border-color:#e6c77d;color:#805400}
 :root[data-theme="light"] .green{background:#e3f7eb;border-color:#a8dfbd;color:#17643a}
 .lock-row{margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}

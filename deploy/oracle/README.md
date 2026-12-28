@@ -106,7 +106,7 @@ In your Upstox app settings, set the redirect URL to the one the installer print
 
 Get the Analytics Token from the **Analytics** tab of your [Upstox developer apps](https://account.upstox.com/developer/apps#analytics). It only reads prices and lasts one year, so note the expiry date.
 
-The older intraday engine reads its price feed with `UPSTOX_ACCESS_TOKEN` instead. Upstox says the Analytics Token also covers live price feeds, so you can try setting the same value there with `sudo trabot token`. This has not been tested. The Stocks tab does not need it.
+The Analytics Token also runs the live NSE feed on the Dashboard tab, which connects by itself. The older intraday engine still needs the same value in `UPSTOX_ACCESS_TOKEN` for its other price requests: set it with `sudo trabot token`.
 
 ## Everyday commands
 
