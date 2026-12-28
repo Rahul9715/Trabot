@@ -104,10 +104,23 @@ sudo trabot token            Paste today's Upstox access token
 sudo trabot set NAME         Change a setting
 sudo trabot backup           Back up now
 sudo trabot restore FILE     Go back to a backup in /var/backups/trabot
-sudo trabot update           Install the latest version from GitHub
+sudo trabot update           Install the latest tested version from GitHub now
 ```
 
-`update` takes a backup first and goes back to the previous version if the new one does not start. It never runs by itself. Run it outside market hours.
+## How new versions reach the server
+
+Code reaches the server only from the `main` branch on GitHub:
+
+1. A change is merged into `main`.
+2. GitHub runs the checks: backend tests, dashboard build, and a full install on an Arm machine.
+3. At 4:30 AM IST, when both markets are closed, the server installs the latest `main`, but only if those checks passed. It takes a backup first.
+4. If the new version does not start, the server goes back to the previous one and sends one downtime email that says so.
+
+`sudo trabot update` does the same thing straight away. It restarts Trabot, so run it outside market hours. Changes made by hand to files in `/opt/trabot` are overwritten by the next update. Settings and keys stay on the server and never go to GitHub.
+
+To pause automatic installs, run `sudo systemctl disable --now trabot-deploy.timer`.
+
+This relies on the repository being public. If you make it private, the server needs a read-only key first.
 
 ## Limits to know about
 
@@ -124,6 +137,6 @@ sudo trabot update           Install the latest version from GitHub
 | Caddy | Dashboard files, passes `/api` to the backend, refuses requests sent by other websites | `127.0.0.1:8088` |
 | `trabot.service` | Backend, one process, cannot write outside its data folder | `127.0.0.1:8000` |
 | `trabot-searxng.service` | Web search for research | `127.0.0.1:8080` |
-| `trabot-health.timer`, `trabot-backup.timer` | Checks and backups | nothing |
+| `trabot-health.timer`, `trabot-backup.timer`, `trabot-deploy.timer` | Checks, backups and deployment | nothing |
 
 Settings are in `/etc/trabot`, databases in `/var/lib/trabot`, code in `/opt/trabot`. To install a different branch, run `sudo TRABOT_BRANCH=name bash install.sh`.

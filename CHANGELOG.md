@@ -17,4 +17,4 @@
 - Frontend: Options and Backtest tabs, redesigned dashboard (sticky nav, KPI cards, tokens), research source list.
 - Backtest harness (`backend/app/backtest.py`, `/api/backtest/run`): replays live strategy code, next-bar fills, slippage, NSE costs, in/out-of-sample split.
 - Not validated: no backtest; POP/EV are model outputs, not guaranteed or calibrated returns. Option chain needs a live `UPSTOX_ACCESS_TOKEN`.
-- Oracle Cloud Always Free deployment (`deploy/oracle/`): installer, systemd services, private dashboard through Tailscale, twice-daily verified backups, downtime alerts, and updates with automatic rollback. The dashboard's API address can be set at build time with `VITE_API_BASE`.
+- Oracle Cloud Always Free deployment (`deploy/oracle/`): installer, systemd services, private dashboard through Tailscale, twice-daily verified backups, downtime alerts, and nightly deployment from `main` once its GitHub checks pass, with automatic rollback. The dashboard's API address can be set at build time with `VITE_API_BASE`.

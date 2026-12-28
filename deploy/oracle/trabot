@@ -16,6 +16,7 @@ sudo trabot stop | start     Stop or start the backend
 sudo trabot backup           Back up now
 sudo trabot restore FILE     Replace the databases with a backup
 sudo trabot update           Install the latest tested version from GitHub now
+sudo trabot reset-login      Set up the dashboard login again (lost phone or password)
 sudo trabot connect          Connect to Tailscale and print the dashboard address
 
 Restarting always leaves the bot stopped with the kill switch on, and clears
@@ -133,6 +134,14 @@ apply_version() {
   wait_healthy
 }
 
+reset_login() {
+  [ -e "$APP/backend/app/auth.py" ] || [ -d "$APP/backend/app/auth" ] || die "This version of Trabot has no login yet."
+  ( cd "$APP/backend" && runuser -u trabot -- env AUDIT_DB_PATH=/var/lib/trabot/audit.db PYTHONDONTWRITEBYTECODE=1 \
+      "$APP/venv/bin/python" -m app.auth reset )
+  restart_app
+  echo "The one-time setup code is in the log: sudo trabot logs"
+}
+
 connect() {
   command -v tailscale >/dev/null || die "Tailscale is not installed."
   if ! tailscale status >/dev/null 2>&1; then
@@ -171,6 +180,7 @@ case "${1:-help}" in
   restore) restore "${2:-}" ;;
   update) update "${2:-}" ;;
   connect) connect ;;
+  reset-login) reset_login ;;
   _apply) apply_version "$2" "$3" ;;
   help|-h|--help) usage ;;
   *) usage; exit 1 ;;

@@ -37,7 +37,7 @@ install -d -o trabot -g trabot -m700 /var/backups/trabot
 install -d -m755 /etc/trabot
 
 echo "==> Getting Node.js $NODE_MAJOR"
-if ! /opt/node/bin/node --version 2>/dev/null | grep -q "^v$NODE_MAJOR\."; then
+if [[ "$(/opt/node/bin/node --version 2>/dev/null || true)" != "v$NODE_MAJOR."* ]]; then
   case "$(uname -m)" in aarch64) arch=arm64 ;; x86_64) arch=x64 ;; *) echo "Unsupported CPU" >&2; exit 1 ;; esac
   tmp=$(mktemp -d)
   base="https://nodejs.org/dist/latest-v$NODE_MAJOR.x"

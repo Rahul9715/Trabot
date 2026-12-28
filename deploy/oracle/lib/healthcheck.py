@@ -30,7 +30,12 @@ def get(path: str) -> bytes:
 def check_backend() -> tuple[list[str], str]:
     """Return (problems, short description of the bot's state)."""
     try:
-        status = json.loads(get("/api/status"))
+        try:
+            status = json.loads(get("/api/health"))
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:  # 404: this version has no login and no health route
+                raise
+            status = json.loads(get("/api/status"))
     except Exception as exc:
         return [f"backend not answering ({type(exc).__name__})"], "unknown"
     problems = []
@@ -46,7 +51,8 @@ def check_backend() -> tuple[list[str], str]:
                 if age > HEARTBEAT_LIMIT:
                     problems.append(f"stock engine stalled for {int(age // 60)} min")
     except urllib.error.HTTPError as exc:
-        if exc.code != 404:  # 404: this version has no stock engine
+        # 404: this version has no stock engine. 401: the page needs a login.
+        if exc.code not in (401, 404):
             problems.append(f"stock engine status returned {exc.code}")
     except Exception as exc:
         problems.append(f"stock engine status unreadable ({type(exc).__name__})")

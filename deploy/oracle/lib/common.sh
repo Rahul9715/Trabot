@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034
 # Shared by install.sh and the trabot command.
 APP=/opt/trabot
 LIB=/usr/local/lib/trabot
@@ -55,6 +56,8 @@ install_system_files() {
 
 wait_healthy() {
   for _ in $(seq 1 30); do
+    # Versions with a login answer on /api/health; older ones only on /api/status.
+    curl -fsS -m 5 http://127.0.0.1:8088/api/health >/dev/null 2>&1 && return 0
     curl -fsS -m 5 http://127.0.0.1:8088/api/status >/dev/null 2>&1 && return 0
     sleep 2
   done

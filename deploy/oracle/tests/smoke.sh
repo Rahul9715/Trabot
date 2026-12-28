@@ -3,13 +3,17 @@
 set -euo pipefail
 url=http://127.0.0.1:8088
 code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
-expect() { [ "$2" = "$3" ] && echo "ok: $1" || { echo "FAILED: $1 (wanted $2, got $3)"; exit 1; }; }
-wait_up() { for _ in $(seq 30); do [ "$(code $url/api/status)" = 200 ] && return; sleep 1; done; return 1; }
+expect() {
+  if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAILED: $1 (wanted $2, got $3)"; exit 1; fi
+}
+# With the login merged, private routes answer 401 here. Either way the backend replied.
+answered() { case "$1" in 200|401) echo yes ;; *) echo "no ($1)" ;; esac; }
+wait_up() { for _ in $(seq 30); do [ "$(answered "$(code $url/api/status)")" = yes ] && return; sleep 1; done; return 1; }
 
 expect "dashboard page" 200 "$(code $url/)"
-expect "API" 200 "$(code $url/api/status)"
+expect "API" yes "$(answered "$(code $url/api/status)")"
 expect "other websites are refused" 403 "$(code -X POST -H 'Sec-Fetch-Site: cross-site' $url/api/kill-switch)"
-expect "own dashboard is allowed" 200 "$(code -X POST -H 'Sec-Fetch-Site: same-origin' $url/api/kill-switch)"
+expect "own dashboard is allowed" yes "$(answered "$(code -X POST -H 'Sec-Fetch-Site: same-origin' $url/api/kill-switch)")"
 expect "nothing listens publicly" "" "$(sudo ss -Hltn | awk '{print $4}' | grep -E ':(8000|8080|8088)$' | grep -v '^127\.0\.0\.1:' || true)"
 
 for _ in $(seq 60); do [ "$(code 'http://127.0.0.1:8080/search?q=nifty&format=json')" = 200 ] && break; sleep 2; done
@@ -21,7 +25,9 @@ expect "restarts after a crash" active "$(systemctl is-active trabot)"
 sudo trabot backup
 latest=$(sudo sh -c 'ls -t /var/backups/trabot/trabot-*.tar.gz | head -1')
 echo yes | sudo trabot restore "$latest"
-expect "audit history is intact after a restore" true "$(curl -s $url/api/audit/verify | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["valid"]).lower())')"
+expect "audit history is intact after a restore" true \
+  "$(cd /opt/trabot/backend && sudo -u trabot env AUDIT_DB_PATH=/var/lib/trabot/audit.db PYTHONDONTWRITEBYTECODE=1 \
+     /opt/trabot/venv/bin/python -c 'from app.audit import verify_chain; print(str(verify_chain()["valid"]).lower())')"
 
 sudo trabot status | tee /tmp/status
 grep -q '^OK\.' /tmp/status
