@@ -48,6 +48,7 @@ class IntelligenceRefresh(StrictModel):
 # can also start something, its own route records that first and fails if it can't.
 _WORKS_WITHOUT_AUDIT = {("POST", "/api/kill-switch"),
                         ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off"),
+                        ("POST", "/api/stocks/live/ask-first"),
                         ("POST", "/api/stocks/stops"),   # turning stops off records that first, or fails
                         ("POST", "/api/scanner/halt"), ("POST", "/api/scanner/switch")}
 
