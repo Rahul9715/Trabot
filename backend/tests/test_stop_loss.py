@@ -1,11 +1,9 @@
-"""The maximum stop-loss, the on/off button, and releasing the kill switch."""
-from datetime import datetime, timedelta, timezone
+"""The maximum stop-loss and the on/off button."""
+from datetime import datetime
 
 import pytest
 
-from app import main, stop_loss
 from app.stocks import api, engine
-from tests.test_hardening import approve, client, order  # noqa: F401
 from tests.test_live_orders import w, web  # noqa: F401
 from tests.test_stocks_desk import at, world  # noqa: F401
 
@@ -98,69 +96,3 @@ def test_real_money_has_its_own_switch_behind_the_authenticator(web, w):
     w.go("2027-01-05T11:01:00+05:30")
     w.go("2027-01-05T11:01:15+05:30")
     assert w.position() is None
-
-
-# ── the Dashboard's paper trades ────────────────────────────────────────────
-
-def tick(price, age=0):
-    at_ = datetime.now(timezone.utc) - timedelta(seconds=age)
-    main.state.ticks["K"] = {"ltp": price, "received_at": at_.isoformat()}
-
-
-@pytest.fixture
-def trade(client):  # noqa: F811
-    approve(client)
-    assert client.post("/api/orders/paper", json=order(1)).status_code == 200
-    return main.state.orders[0]
-
-
-def test_a_paper_trade_closes_at_its_stop_even_with_the_kill_switch_on(client, trade):  # noqa: F811
-    before = main.state.daily_realised_pnl
-    tick(99.5)
-    stop_loss.check(main.state)
-    assert trade["status"] == "OPEN"
-    main.state.kill_switch = True
-    tick(98.9)
-    stop_loss.check(main.state)
-    assert trade["status"] == "CLOSED" and trade["actual_exit"] == 98.9 and trade["exit_reason"] == "Stop hit at 99.00"
-    assert trade["charges"] > 0 and trade["net_pnl"] == pytest.approx(-1.1 - trade["charges"], abs=0.01)
-    stop_loss.check(main.state)
-    assert main.state.daily_realised_pnl == pytest.approx(before + trade["net_pnl"])
-
-
-def test_an_old_price_or_stops_off_closes_nothing(client, trade):  # noqa: F811
-    tick(90, age=60)
-    stop_loss.check(main.state)
-    assert client.post("/api/stocks/stops", json={"on": False}).status_code == 200
-    tick(90)
-    stop_loss.check(main.state)
-    assert trade["status"] == "OPEN"
-    assert client.get("/api/status").json()["stop_losses"][0]["off_until"]
-    assert client.post("/api/stocks/stops", json={"on": True}).status_code == 200
-    stop_loss.check(main.state)
-    assert trade["status"] == "CLOSED"
-
-
-def test_the_maximum_applies_on_both_sides_and_is_shown(client, trade):  # noqa: F811
-    assert stop_loss.level({"side": "BUY", "entry": 100, "stop_loss": 70}, 20) == 80
-    assert stop_loss.level({"side": "SELL", "entry": 100, "stop_loss": 130}, 20) == 120
-    assert stop_loss.level({"side": "SELL", "entry": 100, "stop_loss": 101}, 20) == 101
-    trade["actual_stop_loss"] = 50
-    assert client.get("/api/orders").json()[0]["stop_now"] == 80
-
-
-def test_a_broken_ledger_does_not_block_a_stop(client, trade, monkeypatch):  # noqa: F811
-    def broken(*a, **k):
-        raise OSError("disk full")
-    monkeypatch.setattr(stop_loss, "record_event", broken)
-    tick(98)
-    stop_loss.check(main.state)
-    assert trade["status"] == "CLOSED"
-
-
-def test_the_kill_switch_can_be_released_before_the_agent_starts(client):  # noqa: F811
-    main.state.bot_enabled, main.state.kill_switch = False, True
-    r = client.post("/api/kill-switch/reset", json={})
-    assert r.status_code == 200 and "agent is still off" in r.json()["message"]
-    assert not main.state.kill_switch and not main.state.bot_enabled
-    assert client.post("/api/orders/paper", json=order(1)).status_code == 403

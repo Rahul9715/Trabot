@@ -43,7 +43,7 @@ def engine_ages(status: dict) -> list[float]:
 
 
 def check_backend() -> tuple[list[str], str]:
-    """Return (problems that a restart may fix, short description of the bot's state)."""
+    """Return (problems that a restart may fix, short note for the message)."""
     try:
         try:
             status = json.loads(get("/api/health"))
@@ -52,16 +52,14 @@ def check_backend() -> tuple[list[str], str]:
                 raise
             status = json.loads(get("/api/status"))
     except Exception as exc:
-        return [f"backend not answering ({type(exc).__name__})"], "unknown"
+        return [f"backend not answering ({type(exc).__name__})"], ""
     try:
         ages = engine_ages(status)
     except Exception as exc:
-        return [f"stock engine status unreadable ({type(exc).__name__})"], "unknown"
+        return [f"stock engine status unreadable ({type(exc).__name__})"], ""
     problems = [f"stock engine stalled for {int(age // 60)} min" for age in ages if age > HEARTBEAT_LIMIT]
-    bot = str(status.get("bot_status", "unknown"))
-    if os.getenv("LIVE_TRADING_ENABLED", "").lower() == "true":
-        bot += ", real orders allowed on this server"
-    return problems, bot
+    live = os.getenv("LIVE_TRADING_ENABLED", "").lower() == "true"
+    return problems, " Real orders are allowed on this server." if live else ""
 
 
 def check_server() -> list[str]:
@@ -125,12 +123,12 @@ def check_trades() -> str:
 
 
 def main() -> int:
-    backend, bot = check_backend()
+    backend, note = check_backend()
     problems = backend + check_server()
     action = restart_if_stuck(not backend)
     if action:
         problems.append(action)
-    message = ("Problems: " + "; ".join(problems)) if problems else f"OK. Bot status: {bot}"
+    message = ("Problems: " + "; ".join(problems)) if problems else f"OK.{note}"
     print(message)
     ping(not problems, message)
     if os.getenv("HEALTHCHECK_TRADES_URL", "").strip():

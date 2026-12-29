@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from app.state import RuntimeState
 from app.stocks.store import Store
 
 LIB = Path(__file__).parents[2] / "deploy" / "oracle" / "lib"
@@ -60,13 +59,13 @@ def test_real_money_comes_first_and_other_databases_are_ignored(tmp_path):
 def test_trade_problems_go_to_their_own_check(monkeypatch, found, ok, body):
     sent = []
     monkeypatch.setenv("HEALTHCHECK_TRADES_URL", "https://hc.example/trades")
-    monkeypatch.setattr(healthcheck, "check_backend", lambda: ([], "STOPPED"))
+    monkeypatch.setattr(healthcheck, "check_backend", lambda: ([], ""))
     monkeypatch.setattr(healthcheck, "check_server", lambda: [])
     monkeypatch.setattr(healthcheck, "restart_if_stuck", lambda ok: None)
     monkeypatch.setattr(healthcheck, "check_trades", lambda: found)
     monkeypatch.setattr(healthcheck, "ping", lambda *a: sent.append(a))
     assert healthcheck.main() == 0   # a trade problem is not a server problem
-    assert sent == [(True, "OK. Bot status: STOPPED"), (ok, body, "HEALTHCHECK_TRADES_URL")]
+    assert sent == [(True, "OK."), (ok, body, "HEALTHCHECK_TRADES_URL")]
 
 
 def test_unreadable_alerts_count_as_a_problem(monkeypatch):
@@ -76,11 +75,10 @@ def test_unreadable_alerts_count_as_a_problem(monkeypatch):
     assert healthcheck.check_trades() == "the alerts could not be read"
 
 
-def test_volume_is_what_traded_between_two_messages():
-    """Upstox sends the day's total so far, as text."""
-    s = RuntimeState()
-    for price, total in ((100, "5000"), (101, "5300"), (102, "5300"), (103, "5450")):
-        s.tick("X", {"ltp": price, "received_at": "t", "raw": {"fullFeed": {"marketFF": {"vtt": total}}}})
-    s.tick("INDEX", {"ltp": 25000, "received_at": "t", "raw": {"fullFeed": {"indexFF": {}}}})
-    assert [h["volume"] for h in s.tick_history["X"]] == [0, 300, 0, 150]
-    assert s.tick_history["INDEX"][0]["volume"] == 0
+@pytest.mark.parametrize("allowed, expected", [("false", ""), ("true", " Real orders are allowed on this server.")])
+def test_the_check_reads_the_apps_own_health_answer(monkeypatch, allowed, expected):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setenv("LIVE_TRADING_ENABLED", allowed)
+    monkeypatch.setattr(healthcheck, "get", lambda path: TestClient(main.app).get(path).content)
+    assert healthcheck.check_backend() == ([], expected)

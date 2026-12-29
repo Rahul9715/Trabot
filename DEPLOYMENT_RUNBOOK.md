@@ -1,5 +1,7 @@
 # Trabot — Application, Configuration & Deployment Runbook
 
+> **Historical document (v2.0).** The intraday engine it describes has been removed. See `README.md` and `ARCHITECTURE.md` for the current design.
+
 **Document purpose:** Single handover document describing the repository currently available, configuration locations, Windows setup/run commands, operational controls, and the difference between implemented, scaffolded, and planned capabilities.
 
 **Repository:** https://github.com/Rahul9715/Trabot  

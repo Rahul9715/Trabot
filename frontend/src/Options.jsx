@@ -36,7 +36,7 @@ export function OptionsTab({call}){
           <datalist id="option-names">{names.map(u=><option key={u} value={u}/>)}</datalist></label>
         <label>View<select value={f.view} onChange={e=>set('view',e.target.value)}>{VIEWS.map(v=><option key={v}>{v}</option>)}</select></label>
         <label>Lots<input type="number" min="1" value={f.lots} onChange={e=>set('lots',e.target.value)}/></label>
-        <label>Max loss ₹ (blank = config)<input type="number" value={f.max_risk} onChange={e=>set('max_risk',e.target.value)}/></label>
+        <label>Max loss ₹ (blank = your Scanner limit)<input type="number" value={f.max_risk} onChange={e=>set('max_risk',e.target.value)}/></label>
         <label>Min POP %<input type="number" value={f.min_pop} onChange={e=>set('min_pop',e.target.value)}/></label>
         <button onClick={run} disabled={busy}>{busy?'Analysing…':'Analyse chain'}</button>
       </div>

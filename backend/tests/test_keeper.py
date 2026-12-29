@@ -11,8 +11,7 @@ CLOSED = datetime(2026, 12, 28, 19, 0, tzinfo=timezone.utc)   # Tuesday 00:30 IS
 
 @pytest.fixture
 def rig(monkeypatch):
-    for name, value in {"connected": False, "last_feed_at": None, "bot_enabled": False, "kill_switch": True,
-                        "intelligence_updated_at": None, "intelligence_status": "NOT_REFRESHED"}.items():
+    for name, value in {"connected": False, "last_feed_at": None, "intelligence_updated_at": None, "intelligence_status": "NOT_REFRESHED"}.items():
         monkeypatch.setattr(state, name, value)
     monkeypatch.setattr(keeper, "UPSTOX_ANALYTICS_TOKEN", "test-token")
     starts, refreshes, now = [], [], [OPEN]
@@ -74,10 +73,7 @@ def test_silent_feed_reconnects_only_while_the_market_is_open(rig):
     assert len(rig.starts) == 1
 
 
-def test_intelligence_refreshes_only_while_the_agent_is_on(rig):
-    rig.keep_intelligence()
-    assert rig.refreshes == []
-    state.bot_enabled = True
+def test_news_refreshes_by_itself_every_15_minutes(rig):
     rig.keep_intelligence()
     rig.keep_intelligence()   # it did not succeed, so wait before trying again
     assert len(rig.refreshes) == 1
@@ -101,24 +97,15 @@ def test_intelligence_is_faster_around_trading_hours(monkeypatch, hour, minute, 
     assert keeper.refresh_seconds(at) == 3000
 
 
-def test_the_keeper_never_starts_trading(rig):
-    rig.keep_feed()
-    rig.keep_intelligence()
-    assert state.kill_switch and not state.bot_enabled
-
-
-def test_old_price_on_connecting_after_hours_is_not_ready(rig, monkeypatch):
-    now = datetime.now(timezone.utc)
-    monkeypatch.setattr(keeper, "market_open", lambda at: False)
-    monkeypatch.setattr(state, "bot_enabled", True)
-    monkeypatch.setattr(state, "kill_switch", False)
-    monkeypatch.setattr(state, "daily_loss_lock", False)
-    state.intelligence_updated_at = now.isoformat()
-    seen(now, 0)
-    got = main.readiness()
-    assert got["feed_state"] == "MARKET_CLOSED" and not got["ready"]
-    monkeypatch.setattr(keeper, "market_open", lambda at: True)
-    assert main.readiness()["checks"]["market_feed_connected_and_fresh"]
+def test_the_app_starts_the_feed_and_the_news_without_any_desk_switched_on(monkeypatch):
+    from fastapi.testclient import TestClient
+    steps = []
+    monkeypatch.setattr(main.stocks_api, "start", lambda: None)
+    monkeypatch.setattr(main.scanner_api, "start", lambda: None)
+    monkeypatch.setattr(keeper.Keeper, "_run", lambda self, step: steps.append(step.__name__))
+    with TestClient(main.app) as c:
+        assert not any(d["on"] for d in c.get("/api/status").json()["desks"])
+    assert sorted(steps) == ["keep_feed", "keep_intelligence"]
 
 
 def test_price_stream_rejects_an_untrusted_certificate(tmp_path):

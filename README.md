@@ -1,6 +1,6 @@
 # NSE AI Trading Desk — Development Release 2.0
 
-> **Status: development prototype only.** This repository is the v2.0 baseline, not a production release. Paper trading is the default. The stock desk can place real Upstox orders once the owner enables it (see `docs/LIVE_TRADING.md`); it has not yet been tested against a real account. `/api/orders/live` returns HTTP 501.
+> **Status: development prototype only.** This repository is the v2.0 baseline, not a production release. Paper trading is the default. The stock desk can place real Upstox orders once the owner enables it (see `docs/LIVE_TRADING.md`); it has not yet been tested against a real account.
 
 ## Repository conventions
 
@@ -11,14 +11,13 @@
 ## Safety status
 
 - The application starts in paper mode.
-- Upstox integration is a scaffold; do not assume production broker execution is implemented.
-- Autonomous scanner/scheduler, portfolio optimiser, continuous position monitor, broker fill reconciliation and production-grade recovery are incomplete.
+- The Dashboard shows the trades of the Stocks and Scanner tabs. Its kill switch halts both.
 - Before connecting a funded account, complete the checklist in `docs/LIVE_TRADING.md`.
 - Never put credentials, OAuth tokens, passwords or client secrets in source control, screenshots or chat.
 
 ## Source baseline
 
-The v2.0 development baseline includes a FastAPI backend, React/Vite frontend, SQLite append-only audit ledger with SHA-256 hash chain, candidate review fields, paper-trade suggested-versus-actual values, daily-loss reset controls, and light/dark dashboard theme.
+The v2.0 development baseline includes a FastAPI backend, React/Vite frontend, SQLite append-only audit ledger with SHA-256 hash chain, and light/dark dashboard theme. The baseline's intraday engine, with its candidates, session approvals and autonomy controls, has been removed.
 
 ## Stock desk (Indian and US stocks)
 
@@ -70,6 +69,6 @@ See [`deploy/oracle/README.md`](deploy/oracle/README.md) for an Oracle Cloud Alw
 
 ## Outstanding work
 
-Durable event-sourced recovery, autonomous NSE scan and strategy scheduling, statistically calibrated confidence, portfolio allocation, genuinely independent review, complete broker order/fill lifecycle, asynchronous evidence archival, UI end-to-end testing, and compliance review remain outstanding.
+Portfolio allocation, genuinely independent review, a test of real orders against a real account, UI end-to-end testing, and compliance review remain outstanding.
 
 A passing health/readiness check is not proof of production readiness and is not a trade signal.
