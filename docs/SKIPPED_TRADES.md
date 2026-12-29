@@ -40,8 +40,19 @@ lists it.
 With made-up traits that mean nothing, eight simulated two-year runs noticed two changes each and used none.
 
 **What it can't change:** your limits, stops, the choice between a strategy and cash, and the switch to real money.
-Real money only uses changes that skip trades. The scanner's setups are followed but don't change anything yet.
+Real money only uses changes that skip trades.
 The strategies' try-outs use the skipping changes too, so the monthly choice judges what Trabot would really trade.
+
+## The Scanner learns too
+After its evening scan, the Scanner puts nine changes of its own through the same double test: skip stocks that move more
+than 4% a day (intraday, days-long, monthly), skip stocks more than 40% above their 200-day average (days-long, monthly), and
+skip trades that bet on a fall (intraday, options). It starts with nothing learned. A skipped setup says "Learned:" and why.
+
+## Which result counts
+A trade that was really made counts with its own result after costs. Skipped trades, and trades you closed yourself, count
+with the result worked out from prices. Skipped options have no result, so options learn from their paper trades alone.
+All paper trades are kept in `stocks.db` and `scanner.db`. They survive restarts and updates, nothing deletes them, and the
+server backs them up twice a day.
 
 ## What past prices taught it
 **Nothing that it may use yet.** The same rule was run with the first pass on the prices the strategies were written on

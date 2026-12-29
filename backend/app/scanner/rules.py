@@ -163,9 +163,10 @@ def intraday_result(signal: dict, bars: Sequence[tuple]) -> tuple[float, float, 
 
 # ── options: a debit spread in the direction of the underlying's trend ───────
 OPTION_TESTED = "NIFTY"        # the only underlying in the backtest, so the only one traded
-OPTION_MIN_DAYS = 2             # calendar days to expiry at entry, index options
+OPTION_MIN_SESSIONS = 3        # sessions an index option can be held at entry, counting the first and the last
 STOCK_OPTION_MIN_DAYS = 12      # stock options settle in shares, so they are closed a week before expiry
 STOCK_OPTION_EXIT_DAYS = 7
+INDEX_OPTION_EXIT_DAYS = 1      # index options are never held into their expiry day
 OPTION_MAX_SESSIONS = 7
 OPTION_TAKE = 0.6               # of the maximum profit
 OPTION_STOP = 0.5               # of the maximum loss

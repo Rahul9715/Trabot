@@ -443,6 +443,13 @@ class LiveDesk(Desk):
             log.warning("The %s stop at Upstox was not updated: %s", symbol, e)
             self.store.alert(code, f"guard:{symbol}", f"The {symbol} stop at Upstox wasn't updated: {e}", "WARN")
 
+    def _explain_split(self, market: Market, p: dict, ratio: float, text: str) -> None:
+        """With real shares you confirm the split, because only Upstox knows how many you now hold."""
+        why = (f"{p['symbol']}: {text} That fits the price change. Check your holdings in Upstox, then confirm with "
+               f"{ratio:g} new shares for each old one. Its stop is paused until then.")
+        self.store.run("UPDATE positions SET frozen=? WHERE market=? AND symbol=?", why, market.code, p["symbol"])
+        self.store.alert(market.code, f"frozen:{p['symbol']}", why, "ERROR")
+
     def _enter(self, market: Market, o: dict, q: Quote | None, day: str) -> None:
         if self.open_orders(market.code):  # one at a time, so cash and position limits always hold
             return self._wait(o, "Waiting: another real order is still open")

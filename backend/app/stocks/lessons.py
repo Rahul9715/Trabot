@@ -30,9 +30,13 @@ TRAITS = {              # name -> (what it says, test on a trade's traits)
     "STRETCHED": ("stocks more than 40% above their 200-day average", lambda t: t["above"] > 0.40),
     "NARROW": ("evenings when fewer than 60% of stocks are in an uptrend", lambda t: t["breadth"] < 0.60),
     "LOWER": ("signals outside the strategy's five best that evening", lambda t: t["place"] > 5),
+    "SHORT": ("trades that bet on a fall", lambda t: t["short"]),
 }
 RECORD = Path(__file__).with_name("lessons_record.json")
-KEYS = [f"{s}:{x}" for s in STOCK_STRATEGIES for x in (*TRAITS, WEAK)]
+KEYS = [f"{s}:{x}" for s in STOCK_STRATEGIES for x in ("JUMPY", "STRETCHED", "NARROW", "LOWER", WEAK)]
+# The Scanner's ways of trading, on paper only. An option trade is only followed when it is taken.
+SCANNER_KEYS = ["INTRADAY:JUMPY", "INTRADAY:SHORT", "SWING:JUMPY", "SWING:STRETCHED", "SWING_US:JUMPY", "SWING_US:STRETCHED",
+                "MONTHLY:JUMPY", "MONTHLY:STRETCHED", "OPTIONS:SHORT"]
 
 
 class Seen(NamedTuple):
@@ -50,11 +54,13 @@ def shipped() -> dict:
     return json.loads(RECORD.read_text())
 
 
-def describe(key: str) -> str:
+def describe(key: str, label: str = "") -> str:
+    """label: the name of a way of trading that isn't one of the Stocks tab's strategies."""
     name, trait = key.split(":")
+    label = label or STRATEGIES[name].label
     if trait == WEAK:
-        return f"{STRATEGIES[name].label}: trade on paper even when most stocks are in a downtrend"
-    return f"{STRATEGIES[name].label}: skip {TRAITS[trait][0]}"
+        return f"{label}: trade on paper even when most stocks are in a downtrend"
+    return f"{label}: skip {TRAITS[trait][0]}"
 
 
 def _clustered(rows: Iterable[tuple[date, float]]) -> float:
@@ -89,10 +95,10 @@ def test(key: str, trades: Iterable[Seen]) -> dict:
     return out
 
 
-def learn(state: Mapping[str, dict], trades: Iterable[Seen], today: date) -> tuple[dict[str, dict], list[dict]]:
+def learn(state: Mapping[str, dict], trades: Iterable[Seen], today: date, keys: Iterable[str] = KEYS) -> tuple[dict[str, dict], list[dict]]:
     """The new state, and what changed. Each lesson only reads trades found after its last decision."""
     trades, new, changes = list(trades), dict(state), []
-    for key in KEYS:
+    for key in keys:
         old = state.get(key, {"status": "OPEN", "since": None})
         since = date.fromisoformat(old["since"]) if old["since"] else date.min
         found = test(key, [x for x in trades if x.day > since])

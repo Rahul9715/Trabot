@@ -53,9 +53,15 @@ total than the real account would hold.
 ### Safety
 - One setup can open at most one trade, enforced by the database.
 - A price older than two minutes never opens or closes a trade. An alert says the stop can't be checked.
+- An option spread also needs a trade in both options within two minutes, because an index quote always looks live.
+- A holiday that NSE announces during the year is read from Upstox and added to the calendar.
 - An entry needs a working audit ledger. An exit doesn't.
 - A 30% overnight jump, or a previous close that the exchange has changed by more than 8%, pauses the trade until
-  you say whether it was a split or bonus. The second check only works for Indian stocks.
+  you say whether it was a split or bonus. The second check only works for Indian stocks. When a bonus or split that
+  Upstox or Alpaca lists fits the change, the trade is adjusted by itself.
+- Index options are sold at 3:10 PM on the last session before expiry day, and stock options a week before expiry. If that
+  was missed, they go 15 minutes into the next session. An index spread needs 3 sessions until then to be bought.
+- Close to expiry, an option that nobody bids for and that is worth nothing counts as zero, so the trade can still end.
 - An option trade that can't be sold before expiry is closed at what the options were worth, from the underlying's
   closing price that day. NSE settles on the last half hour's average, so the real amount can differ a little.
 - Each style stops for the day at the daily loss limit, and stops completely at the drawdown limit.
@@ -143,8 +149,20 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
 **Intraday:** 119 trades in 99 stocks, September 2023 to February 2024. +0.10R a trade in the first half and
 −0.01R in the second. That is break-even, on too little data to say more. The rule was picked from 12 versions.
 
-**Options:** 297 Nifty spreads, February 2022 to November 2026. −0.05R a trade in the first half (−₹30,274) and
-+0.03R in the second (+₹13,389), with the live limits of ₹5,000 risk and ₹50,000. Break-even, with large swings. The rule was picked from about 24 versions. The
+**Options:** 220 Nifty spreads, February 2022 to November 2026, closed the afternoon before expiry and with trailing
+stops, as the Scanner trades now. −0.07R a trade in the first half (−₹32,655) and −0.03R in the second (−₹16,306), with
+the live limits of ₹5,000 risk and ₹50,000. That is a small loss on average, so this style is worth watching on paper only.
+
+| Version | Trades | First half | Second half |
+|---|---|---|---|
+| Held to expiry morning, fixed stop (first version) | 293 | −₹30,274 | +₹13,389 |
+| Held to expiry morning, trailing stop | 303 | −₹50,534 | +₹24,338 |
+| Out the afternoon before, fixed stop | 218 | −₹37,340 | −₹19,544 |
+| **Out the afternoon before, trailing stop (now)** | 220 | −₹32,655 | −₹16,306 |
+
+Leaving early avoids the jumps of expiry day and trades that can't be closed. It didn't make more money. The rule was set
+before this comparison and wasn't tuned. The data only has the nearest expiry, so days when the Scanner would take the
+next week's options are left out. The entry rule was picked from about 24 versions. The
 data has no bid or ask, so half a percent either side was assumed. Narrower spreads that risk less money did
 clearly worse, because fees are fixed. Stock options were not tested, as no free data was found.
 
@@ -160,7 +178,9 @@ Dividends aren't included on either side. Nothing here predicts future results.
 These are third-party copies and were not checked against the exchanges.
 
 ## Limitations
-- The intraday, option and days-long results above were measured before their stops trailed. They haven't been repeated.
+- Only Nifty itself was tested with options. Bonus, split and holiday answers from Upstox and Alpaca were tested with made-up
+  answers in the documented format, not with real ones.
+- The intraday and days-long results above were measured before their stops trailed. They haven't been repeated.
 - The live Upstox and Alpaca connections haven't been tested with real keys. Tests use made-up answers in the
   documented format.
 - Alpaca's free quotes come from one exchange (IEX), so US volume ranking is approximate.

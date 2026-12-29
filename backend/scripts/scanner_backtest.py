@@ -394,8 +394,10 @@ def options(folder: str) -> None:
     bars, trades, free, refused = [bar(d) for d in days], [], 0, 0
     for i in range(20, len(days) - 1):
         d, s = days[i + 1], rules.trend(bars[max(0, i - 30):i + 1])
-        end = expiry(d)
-        if i + 1 <= free or not s or (end - d).days < rules.OPTION_MIN_DAYS or (d, 15) not in book:
+        # Out in the last session before expiry. The live scanner takes the next week's options when too few sessions are
+        # left, but this data only has the nearest expiry, so those days are left out.
+        left = [x for x in days[i + 1:i + 8] if x < expiry(d)]
+        if i + 1 <= free or not s or len(left) < rules.OPTION_MIN_SESSIONS or (d, 15) not in book:
             continue
         spot, prices = book[(d, 15)]
         chain = defaultdict(dict)
@@ -407,18 +409,20 @@ def options(folder: str) -> None:
             continue
         paid = rules.fees(deal.legs, deal.qty, False)
         points, last = abs(deal.legs[0].strike - deal.legs[1].strike), None
+        stop, high = deal.debit * (1 - rules.OPTION_STOP), deal.debit
         for j in range(i + 1, min(i + 1 + rules.OPTION_MAX_SESSIONS, len(days))):
-            if days[j] > end:
+            if days[j] > left[-1]:
                 break
             for m in minutes[days[j]]:
                 now = [book[(days[j], m)][1].get((g.kind, g.strike)) for g in deal.legs]
                 if None in now or (j == i + 1 and m <= 15):
                     continue
                 legs = [rules.Leg(g.key, g.kind, g.strike, g.side, **quote(p)) for g, p in zip(deal.legs, now)]
-                gain = (legs[0].exit - legs[1].exit - deal.debit) * deal.qty
+                value = legs[0].exit - legs[1].exit
+                gain, (stop, high) = (value - deal.debit) * deal.qty, raise_stop(stop, high, value)
                 last = (gain - paid - rules.fees(legs, deal.qty, True), j)
                 if gain >= rules.OPTION_TAKE * (points - deal.debit) * deal.qty or \
-                        gain <= -rules.OPTION_STOP * deal.debit * deal.qty or (days[j] == end and m >= 15):
+                        value <= stop or (days[j] == left[-1] and m >= rules.SQUARE_OFF_MINUTE):
                     break
             else:
                 continue

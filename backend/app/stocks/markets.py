@@ -15,6 +15,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
+# Closed days an exchange announced after its calendar was published. holidays.py fills this in.
+EXTRA_HOLIDAYS: dict[str, frozenset[date]] = {"IN": frozenset(), "US": frozenset()}
+
+
 class CalendarError(RuntimeError):
     """The calendar does not cover the requested date."""
 
@@ -50,7 +54,7 @@ class Market:
             raise CalendarError(
                 f"{self.code} calendar covers {self.covered_from} to {self.covered_to}, not {day}. "
                 "Update app/stocks/markets.py with the exchange's published holidays.")
-        return day.weekday() < 5 and day not in self.holidays
+        return day.weekday() < 5 and day not in self.holidays and day not in EXTRA_HOLIDAYS[self.code]
 
     def session(self, day: date) -> Session:
         if not self.is_session(day):
