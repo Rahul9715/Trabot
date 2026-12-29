@@ -3,18 +3,21 @@
 This only fetches information. It never starts the agent, releases the kill switch or places an order.
 """
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+from . import llm
 from .config import INTELLIGENCE_MAX_AGE_MINUTES, UPSTOX_ANALYTICS_TOKEN
 from .feed import feed
 from .state import state
-from .stocks.markets import INDIA, CalendarError
+from .stocks.markets import INDIA, US, CalendarError
 
 INDEX_KEYS = ["NSE_INDEX|Nifty 50", "NSE_INDEX|Nifty Bank"]
 FRESH_SECONDS = 10       # a price older than this does not count as live
 SILENT_SECONDS = 60      # connected but no price for this long while the market is open: reconnect
 RECONNECT_SECONDS = 20   # wait between connection attempts
 REFRESH_SECONDS = max(60, INTELLIGENCE_MAX_AGE_MINUTES * 60 - 600)   # renew ten minutes before it expires
+MARKET_REFRESH_SECONDS = min(900, REFRESH_SECONDS)   # every 15 minutes around Indian and US trading hours
+BEFORE_OPEN = timedelta(hours=1)
 RETRY_SECONDS = 600      # wait after a failed intelligence refresh
 
 
@@ -31,6 +34,19 @@ def market_open(now: datetime) -> bool | None:
         return INDIA.current_session(now) is not None
     except CalendarError:
         return None
+
+
+def refresh_seconds(now: datetime) -> int:
+    """Slower at night so the free news search isn't blocked, and with OpenAI, which charges for each brief."""
+    if llm.provider() == "openai":
+        return REFRESH_SECONDS
+    for market in (INDIA, US):
+        try:
+            if market.current_session(now) or market.current_session(now + BEFORE_OPEN):
+                return MARKET_REFRESH_SECONDS
+        except CalendarError:
+            pass
+    return REFRESH_SECONDS
 
 
 def feed_status(now: datetime) -> dict:
@@ -77,7 +93,7 @@ class Keeper:
         now = self.clock()
         seen = age(state.intelligence_updated_at, now)
         if (not state.bot_enabled or state.intelligence_status == "UPDATING"
-                or (seen is not None and seen < REFRESH_SECONDS)
+                or (seen is not None and seen < refresh_seconds(now))
                 or self._waiting(self.intelligence_tried, RETRY_SECONDS)):
             return
         self.intelligence_tried = now

@@ -509,7 +509,7 @@ export default function App(){
         {status.ai_provider&&<div className="provider-tag">Provider: {status.ai_provider}{status.ai_model?` · ${status.ai_model}`:''}{status.web_search?' · Web search enabled':''}</div>}
         <textarea value={context} onChange={e=>setContext(e.target.value)} placeholder="Optional context, watchlist, or specific concerns…" rows="3"/>
         {research?<pre className="research-output">{research}</pre>:<p className="muted">No intelligence brief yet. It refreshes by itself while the agent is on.</p>}
-        <div className="muted small">Last refresh: {status.readiness?.intelligence_last_update||'Never'} · Window: 60 min</div>
+        <div className="muted small">Last refresh: {status.readiness?.intelligence_last_update||'Never'} · Every 15 min around Indian and US market hours, about every 50 min otherwise</div>
       </section>
 
       {/* Multi-asset research */}
