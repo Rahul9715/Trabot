@@ -39,8 +39,7 @@ class Entry:
 class Strategy:
     name: str
     label: str
-    stop_atr: float = 2.5
-    trail_atr: float = 3.5
+    stop_atr: float = 3.5   # the stop keeps this distance, as a percentage, below the highest price since the purchase
     max_gap_atr: float = 0.5
     trend_days: int = 200
     # breakout
@@ -57,17 +56,20 @@ class Strategy:
         return max(self.trend_days, self.lookback + 6, self.base_days + 1) + 1
 
 
+TARGET_R = 5.0  # sell at a gain of this many times the planned loss
+
+
 STRATEGIES = {
     "BREAKOUT": Strategy("BREAKOUT", "Trend breakout (55-day high)"),
     "MOMENTUM": Strategy("MOMENTUM", "Momentum leaders (6 months)", exit_days=100),
-    "STEADY": Strategy("STEADY", "Steady climbers (calmest uptrends)", stop_atr=4, trail_atr=5, exit_days=100),
+    "STEADY": Strategy("STEADY", "Steady climbers (calmest uptrends)", stop_atr=5, exit_days=100),
     "PULLBACK": Strategy("PULLBACK", "Dip in an uptrend (days)", hold_days=10),
     "SQUEEZE": Strategy("SQUEEZE", "Quiet base breakout (20-day high)", exit_days=50),
     "SURGE": Strategy("SURGE", "Big move on heavy volume", hold_days=40),
     "NIFTY50": Strategy("NIFTY50", "Nifty 50 fund (NIFTYBEES)", fund="NIFTYBEES"),
 }
 STOCK_STRATEGIES = {n: s for n, s in STRATEGIES.items() if not s.fund}
-FUND_STOP = 0.20        # below the fund's highest close
+FUND_STOP = 0.20        # the fund's starting stop, below its price
 
 
 def names_for(market: str) -> list[str]:
@@ -165,14 +167,31 @@ def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
                  last.close + s.max_gap_atr * vol, round(score, 4), why)
 
 
-def trailing_stop(bars: Sequence[Bar], s: Strategy, stop: float, high_close: float) -> tuple[float, float]:
-    """New (stop, highest close) after a completed bar. The stop only ever moves up."""
-    high = max(high_close, bars[-1].close)
-    if s.fund:
-        return max(stop, high * (1 - FUND_STOP)), high
-    if len(bars) < 15:
-        return stop, high
-    return max(stop, high - s.trail_atr * atr(bars)), high
+def raise_stop(stop: float, best: float, price: float, side: int = 1) -> tuple[float, float]:
+    """New (stop, best price) after a price.
+
+    The stop keeps its starting percentage from the best price since the trade opened. It follows a new best
+    and never moves back. side is -1 for a short sale, where the best price is the lowest.
+    """
+    if side < 0:
+        new = min(best, price)
+        return min(stop, stop / best * new), new
+    new = max(best, price)
+    return max(stop, stop / best * new), new
+
+
+def trailing_stop(bars: Sequence[Bar], s: Strategy, stop: float, high: float) -> tuple[float, float]:
+    """raise_stop for a completed bar."""
+    return raise_stop(stop, high, bars[-1].high)
+
+
+def day_exit(b: Bar, stop: float, target: float | None, opened_today: bool) -> tuple[float, str] | None:
+    """Where a daily bar closes a position: (price, reason). If it touches both, the stop counts."""
+    if b.low <= stop:
+        return (stop if opened_today else min(b.open, stop)), "Stop"
+    if target and b.high >= target:
+        return (target if opened_today else max(b.open, target)), "Target"
+    return None
 
 
 def should_exit(bars: Sequence[Bar], s: Strategy, opened: date | None = None) -> str | None:

@@ -55,7 +55,7 @@ def works_without_audit(method: str, path: str) -> bool:
         method == "POST" and path.startswith(("/api/stocks/positions/", "/api/scanner/trades/")) and path.endswith("/close"))
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/market/latest", "/api/intelligence/latest", "/api/stocks/overview",
-                   "/api/stocks/score", "/api/scanner/overview"}
+                   "/api/stocks/score", "/api/scanner/overview", "/api/decisions"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path

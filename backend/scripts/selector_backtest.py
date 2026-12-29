@@ -31,7 +31,8 @@ from app.stocks.costs import order_charges
 from app.stocks.markets import MARKETS
 from app.stocks.selector import MONTHS, Month
 from app.stocks.sizing import size_position
-from app.stocks.strategies import STOCK_STRATEGIES as STRATEGIES, Bar, Entry, find_entry, should_exit, trailing_stop
+from app.stocks.strategies import (STOCK_STRATEGIES as STRATEGIES, TARGET_R, Bar, Entry, day_exit, find_entry, should_exit,
+                                   trailing_stop)
 from scripts.scanner_backtest import STARTS, is_fund
 
 DESK = {"IN": (25_000.0, 500.0, 2), "US": (263.0, 10.5, 1)}  # the desk's default capital, risk and positions
@@ -149,6 +150,7 @@ class Past:
                     fee = order_charges(self.market, "BUY", price, size.qty)
                     cash -= price * size.qty + fee
                     held[s] = {"qty": size.qty, "entry": price, "fee": fee, "stop": price - e.stop_distance,
+                               "target": price + TARGET_R * e.stop_distance,
                                "high": price, "mark": price, "leave": False, "opened": day, "seen": day,
                                "rules": STRATEGIES[strategy]}  # a position keeps its own strategy's exits
             for s, p in list(held.items()):
@@ -157,8 +159,8 @@ class Past:
                         sell(s, p["mark"], day)
                     continue
                 b = now[s][-1]
-                if b.low <= p["stop"]:
-                    sell(s, p["stop"] if p["opened"] == day else min(b.open, p["stop"]), day)
+                if out := day_exit(b, p["stop"], p["target"], p["opened"] == day):
+                    sell(s, out[0], day)
                     continue
                 p["mark"], p["seen"] = b.close, day
                 p["stop"], p["high"] = trailing_stop(now[s], p["rules"], p["stop"], p["high"])

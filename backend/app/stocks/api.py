@@ -109,7 +109,8 @@ def stop_losses() -> list[dict]:
     """The stop-loss settings of each book for the dashboard. The real one is listed once real money is in use."""
     live = live_desk()
     books = [desk()] + ([live] if live.active or live.store.one("SELECT 1 FROM positions") else [])
-    return [{"book": d.book, "off_until": d.stops_off_until, "max_pct": d.settings.max_stop_loss_pct} for d in books]
+    return [{"book": d.book, "off_until": d.stops_off_until, "max_pct": d.settings.max_stop_loss_pct,
+             "target_r": d.settings.target_r} for d in books]
 
 
 def emergency_halt() -> None:
@@ -176,7 +177,7 @@ def overview(book: Book | None = None):
             "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
             "stops_off_until": d.stops_off_until,
-            "positions": [{**p, "stop": d.stop_price(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
+            "positions": [{**p, "stop": d.stop_price(p), "at_broker": d.at_broker(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
             "orders": s.all("SELECT * FROM orders WHERE side='BUY' ORDER BY session_day DESC, rowid LIMIT 40"),
             "trades": s.all("SELECT * FROM trades ORDER BY id DESC LIMIT 50"),
             "alerts": s.all("SELECT * FROM alerts ORDER BY level, since"),

@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS positions (
   market TEXT NOT NULL, symbol TEXT NOT NULL, qty REAL NOT NULL CHECK (qty > 0), entry REAL NOT NULL,
   entry_charges REAL NOT NULL, stop REAL NOT NULL, high_close REAL NOT NULL, last_close REAL NOT NULL,
   mark REAL NOT NULL, mark_at TEXT NOT NULL, strategy TEXT NOT NULL, opened_at TEXT NOT NULL,
-  exit_reason TEXT, frozen TEXT, PRIMARY KEY (market, symbol));
+  exit_reason TEXT, frozen TEXT, target REAL, PRIMARY KEY (market, symbol));
 CREATE TABLE IF NOT EXISTS trades (
   id INTEGER PRIMARY KEY, market TEXT NOT NULL, symbol TEXT NOT NULL, strategy TEXT NOT NULL, qty REAL NOT NULL,
   entry REAL NOT NULL, exit REAL NOT NULL, charges REAL NOT NULL, net REAL NOT NULL,
@@ -67,6 +67,8 @@ class Store:
         with self._connection() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(_SCHEMA + extra_schema)
+            if "target" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}:  # made by an older version
+                c.execute("ALTER TABLE positions ADD COLUMN target REAL")
 
     @contextmanager
     def _connection(self):

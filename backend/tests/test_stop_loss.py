@@ -29,7 +29,7 @@ def test_a_lower_maximum_protects_positions_already_held(world):
 def test_a_new_trade_is_sized_on_the_stop_it_will_have(world):
     world.desk.update_settings({"max_stop_loss_pct": 1.4, "max_cost_to_risk": 0.5})
     p = world.buy()
-    assert p["qty"] > 500 / (p["entry"] - p["stop"])  # more shares than the strategy's wider stop would allow
+    assert p["stop"] == pytest.approx(p["entry"] * 0.986)  # closer than the strategy's own stop
     assert p["qty"] * (p["entry"] - world.desk.stop_price(p)) <= 500 * 1.001
 
 

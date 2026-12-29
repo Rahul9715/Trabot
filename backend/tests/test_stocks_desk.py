@@ -175,7 +175,7 @@ def test_momentum_wants_an_uptrend_and_breakout_wants_volume():
 def test_trailing_stop_never_moves_down():
     bars, s = trend(date(2027, 1, 4)), STRATEGIES["MOMENTUM"]
     raised, high = trailing_stop(bars, s, 1.0, 1.0)
-    assert raised > 1 and high == bars[-1].close
+    assert raised == high == bars[-1].high
     assert trailing_stop(bars[:-20], s, raised, high)[0] >= raised
 
 

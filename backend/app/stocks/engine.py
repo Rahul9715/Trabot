@@ -32,7 +32,7 @@ from .markets import MARKETS, CalendarError, Market, Session
 from .settings import DeskSettings
 from .sizing import size_position
 from .store import Store, utcnow
-from .strategies import STRATEGIES, Entry, find_entry, market_healthy, names_for, should_exit, sma, trailing_stop
+from .strategies import STRATEGIES, Entry, find_entry, market_healthy, names_for, raise_stop, should_exit, sma, trailing_stop
 
 log = logging.getLogger("trabot.stocks")
 
@@ -165,8 +165,9 @@ class Desk:
             self.store.run("UPDATE positions SET exit_reason=NULL WHERE exit_reason LIKE 'Stop hit%'")
 
     def stop_price(self, p: dict) -> float:
-        """The strategy's stop, or the maximum stop-loss if that is closer to the entry."""
-        return max(p["stop"], p["entry"] * (1 - self.settings.max_stop_loss_pct / 100))
+        """The trailing stop, or the maximum stop-loss if that is closer. Both are measured from the highest price
+        since the purchase (high_close), so they only move up."""
+        return max(p["stop"], p["high_close"] * (1 - self.settings.max_stop_loss_pct / 100))
 
     def _rescan(self, code: str) -> None:
         """Repeat the latest scan, so a change applies to the next session instead of the one after."""
@@ -243,8 +244,8 @@ class Desk:
             self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor="user")
             with self.store.tx() as c:
                 c.execute("UPDATE positions SET qty=?, entry=entry/?, stop=stop/?, high_close=high_close/?, "
-                          "last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
-                          (qty, ratio, ratio, ratio, price, price, market, symbol))
+                          "target=target/?, last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
+                          (qty, ratio, ratio, ratio, ratio, price, price, market, symbol))
                 if qty != p["qty"]:
                     c.execute("INSERT INTO splits (market,symbol,qty_delta,ratio,at) VALUES (?,?,?,?,?)",
                               (market, symbol, qty - p["qty"], ratio, utcnow()))
@@ -734,10 +735,12 @@ class Desk:
             self._freeze(p, last)
             return
         strategy = STRATEGIES[p["strategy"]]
-        stop, high = trailing_stop(bars, strategy, p["stop"], p["high_close"])
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"]))
+        # Live prices already raise the stop. The bar adds highs that were missed, except from before the purchase.
+        stop, high = raise_stop(p["stop"], p["high_close"], last if bars[-1].day <= opened else bars[-1].high)
         c.execute("UPDATE positions SET stop=?, high_close=?, last_close=?, exit_reason=COALESCE(exit_reason,?) "
                   "WHERE market=? AND symbol=?",
-                  (stop, high, last, should_exit(bars, strategy, market.local_date(datetime.fromisoformat(p["opened_at"]))), market.code, p["symbol"]))
+                  (stop, high, last, should_exit(bars, strategy, opened), market.code, p["symbol"]))
 
     def _sized(self, market: Market, cfg, e, account: dict):
         """Sized on total equity; settled cash is checked again when the order fills."""
@@ -858,11 +861,14 @@ class Desk:
         if abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
             self._freeze(p, q.price)
             return
-        self.store.run("UPDATE positions SET mark=?, mark_at=? WHERE market=? AND symbol=?",
-                       q.price, q.at.isoformat(), code, symbol)
+        p["stop"], p["high_close"] = raise_stop(p["stop"], p["high_close"], q.price)
+        self.store.run("UPDATE positions SET mark=?, mark_at=?, stop=MAX(stop,?), high_close=MAX(high_close,?) "
+                       "WHERE market=? AND symbol=?", q.price, q.at.isoformat(), p["stop"], p["high_close"], code, symbol)
         reason, stop = p["exit_reason"], self.stop_price(p)
         if not reason and q.price <= stop and not self.stops_off_until:
             reason = f"Stop hit at {stop:.2f}"
+        elif not reason and p["target"] and q.price >= p["target"]:
+            reason = f"Target reached at {p['target']:.2f}"
         if reason:
             self._sell(market, p, q, reason)
 
@@ -957,7 +963,7 @@ class Desk:
         if price > o["limit_price"]:
             return wait(f"Waiting: {price:.2f} is above the {o['limit_price']:.2f} limit")
         account = self.account(code)
-        size = size_position(market, price, min(o["stop_distance"], price * desk.max_stop_loss_pct / 100),
+        size = size_position(market, price, self._distance(o, price),
                              cfg.risk_per_trade / rate, account["settled_cash"],
                              account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
         if size.reason:
@@ -985,9 +991,21 @@ class Desk:
 
     def _open_position(self, c, o: dict, qty: float, price: float, fee: float, q: Quote, day: str) -> None:
         self._record_fill(c, o["id"], o["market"], o["symbol"], qty, price, fee, q, day)
-        c.execute("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
-                  (o["market"], o["symbol"], qty, price, fee, price - o["stop_distance"], price, q.price, q.price,
-                   q.at.isoformat(), o["strategy"], self.clock().isoformat()))
+        distance = self._distance(o, price)
+        held_while_chosen = STRATEGIES[o["strategy"]].fund  # so it has no target
+        target = price + self.settings.target_r * distance if self.settings.target_r and not held_while_chosen else None
+        c.execute("INSERT INTO positions (market,symbol,qty,entry,entry_charges,stop,high_close,last_close,mark,mark_at,"
+                  "strategy,opened_at,target) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (o["market"], o["symbol"], qty, price, fee, price - distance, price, q.price, q.price,
+                   q.at.isoformat(), o["strategy"], self.clock().isoformat(), target))
+
+    def at_broker(self, p: dict) -> dict | None:
+        """The stop and target that the broker itself holds for a position. Paper has none."""
+        return None
+
+    def _distance(self, o: dict, price: float) -> float:
+        """From the purchase price to the starting stop: the strategy's distance, or the maximum if that is closer."""
+        return min(o["stop_distance"], price * self.settings.max_stop_loss_pct / 100)
 
     def _wait(self, o: dict, note: str) -> None:
         self.store.run("UPDATE orders SET note=?, updated_at=? WHERE id=? AND status='APPROVED'",

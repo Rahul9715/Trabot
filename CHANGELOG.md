@@ -19,6 +19,12 @@
 - An error message stays until the next action, instead of disappearing after a few seconds.
 - Settings no longer used: `STARTING_CAPITAL`, `MAX_RISK_PER_TRADE`, `MAX_TRADES_PER_DAY`, `MAX_OPEN_POSITIONS`, `UPSTOX_MODE`, `UPSTOX_SANDBOX_TOKEN`, `LIVE_TRADING_ACK`. They can stay in an existing settings file.
 
+## Unreleased: stops and targets held at Upstox, and trailing stops
+- A real Indian purchase carries a trailing stop and a target that Upstox holds, so they work while Trabot is down. A watcher raises the stop, books sales that Upstox made and replaces orders that Upstox dropped (`backend/app/stocks/guards.py`). Upstox has no stop orders for US stocks. Not yet tested against a real account.
+- Every stop in the Stocks and Scanner tabs keeps its starting percentage below the highest price since the purchase and never moves down. Stock desk stops start further away, at the distance they used to trail.
+- Stock desk trades have a target, 5 times the planned loss by default. It is set beside the stop-loss on the Dashboard.
+- The try-outs start again with the new exits, and their shipped record was rebuilt. Comparison in `docs/STOCKS_DESK.md`.
+
 ## Unreleased: six strategies side by side
 - Four new stock strategies: Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on heavy volume. The automatic choice weighs all six.
 - Every evening each strategy puts forward its best trade. The Stocks tab shows them side by side, with the share of past trades that closed in profit, the usual win and loss, and the planned loss.

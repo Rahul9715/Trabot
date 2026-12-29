@@ -16,7 +16,7 @@ from app.stocks.markets import INDIA, US
 from app.stocks.settings import DeskSettings, MarketSettings
 from app.stocks.sizing import size_position
 from app.stocks.store import Store
-from app.stocks.strategies import (STRATEGIES, Bar, atr, find_entry, market_healthy, should_exit, sma,
+from app.stocks.strategies import (STRATEGIES, Bar, atr, day_exit, find_entry, market_healthy, should_exit, sma,
                                    trailing_stop)
 from tests.test_stocks_desk import at
 
@@ -142,7 +142,7 @@ def test_momentum_levels_and_score():
     bars = rising()
     e, vol = find_entry(bars, MOMENTUM), atr(bars)
     assert e.signal_day == bars[-1].day and e.close == bars[-1].close
-    assert e.stop_distance == pytest.approx(2.5 * vol) and e.limit == pytest.approx(e.close + 0.5 * vol)
+    assert e.stop_distance == pytest.approx(3.5 * vol) and e.limit == pytest.approx(e.close + 0.5 * vol)
     # A stronger, smoother rise ranks higher.
     assert find_entry(rising(step=0.8), MOMENTUM).score > e.score
 
@@ -173,11 +173,18 @@ def test_momentum_exits_only_below_its_100_day_average():
     assert should_exit(below, BREAKOUT) is None and should_exit(below[-99:], MOMENTUM) is None
 
 
-def test_trailing_stop_follows_the_highest_close():
+def test_trailing_stop_keeps_its_percentage_below_the_highest_price():
     bars = rising()
-    stop, high = trailing_stop(bars, MOMENTUM, 0.0, 500.0)
-    assert high == 500 and stop == pytest.approx(500 - 3.5 * atr(bars))
-    assert trailing_stop(bars[-14:], MOMENTUM, 90.0, 95.0)[0] == 90.0  # too little history to move it
+    top = bars[-1].high
+    assert trailing_stop(bars, MOMENTUM, 0.95 * top / 2, top / 2) == (pytest.approx(0.95 * top), top)
+    assert trailing_stop(bars, MOMENTUM, 2 * top * 0.95, 2 * top) == (2 * top * 0.95, 2 * top)  # no new high
+
+
+def test_a_day_that_touches_the_stop_and_the_target_counts_as_the_stop():
+    b = Bar(date(2027, 1, 1), 100, 120, 90, 110, 1)
+    assert day_exit(b, 95, 115, True) == (95, "Stop") and day_exit(b, 85, 115, False) == (115, "Target")
+    assert day_exit(b, 105, 200, False) == (100, "Stop") and day_exit(b, 80, 99, False) == (100, "Target")
+    assert day_exit(b, 80, None, False) is None
 
 
 def test_new_trades_need_half_the_list_in_an_uptrend():
@@ -295,9 +302,10 @@ def test_the_paper_desk_makes_the_same_trades_as_the_backtest(tmp_path, monkeypa
         feed.now = {s: b.open for s, b in today.items()}
         clock[0] = at(f"{day}T09:21:00+05:30")
         desk.cycle("IN")
-        # Later, a stock that touches its stop trades there. The others are at their close.
-        stops = {p["symbol"]: p["stop"] for p in desk.store.all("SELECT * FROM positions")}
-        feed.now = {s: stops[s] if s in stops and b.low <= stops[s] else b.close for s, b in today.items()}
+        # Later, a stock that touches its stop or target trades there. The others reach their high.
+        held = {p["symbol"]: p for p in desk.store.all("SELECT * FROM positions")}
+        feed.now = {s: held[s]["stop"] if s in held and b.low <= held[s]["stop"]
+                    else held[s]["target"] if s in held and b.high >= held[s]["target"] else b.high for s, b in today.items()}
         clock[0] = at(f"{day}T15:00:00+05:30")
         desk.cycle("IN")
         clock[0] = at(f"{day}T16:05:00+05:30")

@@ -38,7 +38,8 @@ It uses the same read-only keys as the stock desk: `UPSTOX_ANALYTICS_TOKEN`, and
    missed is caught up the next time it runs.
 2. **In the session** it enters setups at live prices, best-ranked first, and records why any setup was skipped.
 3. **Every 15 seconds** it checks open trades. Stops, targets and time limits work even when trading is off,
-   halted or locked, and even if another step fails.
+   halted or locked, and even if another step fails. Every stop keeps its starting percentage from the best price
+   since the trade opened, so it only moves in the trade's favour.
 
 Each style has its own ₹50,000 paper account, so their results can be compared. That is more paper money in
 total than the real account would hold.
@@ -110,6 +111,10 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
   Its monthly lead over the fund has t = 0.14. About 2 is the usual bar. With 2 stocks it made +174%, with t = 1.22.
 - The default is 5 stocks although 2 did better, because 2 stocks depend on one or two lucky trades. Five also give
   about three times as many trades to judge it by.
+- **Trailing the stop makes this rule worse.** The results above are with a stop that stays 20% below the purchase. The
+  stop now trails 20% below the highest price, like every other stop. The same continuous run then lost 8% instead of
+  making 43%, and the 14 later runs had a median of −10% instead of +33%. Before that, 2011 to October 2022, it made
+  +307% instead of +476%.
 - Overlapping 36-month runs share most of their trades, so 14 runs are not 14 separate tests.
 - Many versions have now been compared on the later period (6 or 12 months, 1 to 10 stocks, with and without funds).
   It is no longer unseen for this rule.
@@ -136,6 +141,7 @@ Dividends aren't included on either side. Nothing here predicts future results.
 These are third-party copies and were not checked against the exchanges.
 
 ## Limitations
+- The intraday, option and days-long results above were measured before their stops trailed. They haven't been repeated.
 - The live Upstox and Alpaca connections haven't been tested with real keys. Tests use made-up answers in the
   documented format.
 - Alpaca's free quotes come from one exchange (IEX), so US volume ranking is approximate.

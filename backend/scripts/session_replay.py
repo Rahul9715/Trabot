@@ -23,7 +23,7 @@ from app.stocks import tryouts
 from app.stocks.costs import order_charges
 from app.stocks.markets import MARKETS
 from app.stocks.sizing import size_position
-from app.stocks.strategies import STOCK_STRATEGIES as STRATEGIES, Entry, should_exit, trailing_stop
+from app.stocks.strategies import STOCK_STRATEGIES as STRATEGIES, TARGET_R, Entry, day_exit, should_exit, trailing_stop
 from scripts.learner import Learner, news_inputs, stock_inputs
 from scripts.scanner_backtest import STARTS
 from scripts.selector_backtest import DESK, WINDOW, Past
@@ -62,8 +62,8 @@ def outcome(past: Past, symbol: str, day: date, strategy: str, e: Entry) -> tupl
         b = bars[j]
         if leave:
             out = b.open
-        elif b.low <= stop:
-            out = stop if j == i else min(b.open, stop)
+        elif hit := day_exit(b, stop, price + TARGET_R * e.stop_distance, j == i):
+            out = hit[0]
         if out:
             break
         seen = bars[max(0, j - WINDOW + 1):j + 1]
