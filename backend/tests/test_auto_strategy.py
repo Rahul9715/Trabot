@@ -14,9 +14,9 @@ from tests.test_stocks_desk import trend, world  # noqa: F401
 MONTH = "2027-02"
 
 
-def rec(rate, n=36, trades=2, before=MONTH, wobble=0.01):
+def rec(rate, n=36, trades=2, before=MONTH, wobble=0.01, wins=1):
     """A record of n months averaging `rate`."""
-    return {m: (rate + (wobble if i % 2 else -wobble), trades) for i, m in enumerate(selector.months_before(before, n))}
+    return {m: selector.Month(rate + (wobble if i % 2 else -wobble), trades, wins, wins * 0.1, (wins - trades) * 0.05) for i, m in enumerate(selector.months_before(before, n))}
 
 
 # ── the rule ────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ def test_cash_unless_a_strategy_clearly_beats_it():
     assert pick(MOMENTUM=rec(0.02), BREAKOUT=rec(0.01)) == "MOMENTUM"
     assert pick(MOMENTUM=rec(0.004), BREAKOUT=rec(-0.02)) is None            # made money, but less than cash
     assert pick(MOMENTUM=rec(0.006, wobble=0.05)) is None                    # ahead of cash, but too bumpy to trust
-    assert pick(MOMENTUM=rec(0.02, trades=0)) is None                        # too few trades
+    assert pick(MOMENTUM=rec(0.02, trades=0, wins=0)) is None                        # too few trades
     assert pick(MOMENTUM=rec(0.02, n=33)) == "MOMENTUM" and pick(MOMENTUM=rec(0.02, n=32)) is None and pick() is None         # record too short, or none at all
 
 
@@ -39,7 +39,7 @@ def test_a_record_that_stopped_growing_expires():
 
 def test_the_choice_never_reads_the_month_it_is_for():
     past = rec(0.004)
-    future = {**past, MONTH: (9.0, 99), "2027-03": (9.0, 99)}
+    future = {**past, MONTH: selector.Month(9.0, 99, 99), "2027-03": selector.Month(9.0, 99, 99)}
     assert selector.choose("IN", {"MOMENTUM": past}, MONTH) == selector.choose("IN", {"MOMENTUM": future}, MONTH)
 
 
@@ -49,7 +49,7 @@ def test_the_shipped_record_covers_every_strategy_and_a_full_window():
         assert set(kept["strategies"]) == set(STRATEGIES)
         for months in kept["strategies"].values():
             assert set(selector.months_before("2027-01", selector.MONTHS)) <= set(months)
-            assert all(abs(r) < 0.5 and n >= 0 for r, n in months.values())
+            assert all(abs(m[0]) < 0.5 and 0 <= m[2] <= m[1] and m[3] >= 0 >= m[4] for m in months.values())
 
 
 # ── try-outs ────────────────────────────────────────────────────────────────
@@ -78,7 +78,8 @@ def test_a_tryout_buys_at_the_next_open_and_books_the_stop_after_costs():
     out = p["stop"] * 0.9995
     net = (out - entry) * 50 - order_charges("IN", "BUY", entry, 50) - order_charges("IN", "SELL", out, 50)
     assert not t.s["held"] and t.s["realised"] == pytest.approx(net)
-    assert t.s["months"]["2027-01"] == {"return": pytest.approx(net / 125_000), "trades": 1, "days": 3}
+    assert t.s["months"]["2027-01"] == {"return": pytest.approx(net / 125_000), "trades": 1, "wins": 0, "won": 0.0,
+                                        "lost": pytest.approx(net / (entry * 50)), "days": 3}
     assert json.loads(json.dumps(t.s)) == t.s
 
 
@@ -260,5 +261,5 @@ def test_the_dashboard_shows_the_reasons(world, monkeypatch):  # noqa: F811
     world.desk.update_settings({"IN": {"strategy": "AUTO"}})
     monkeypatch.setattr(api, "_desk", world.desk)
     view = api._market_view(world.desk, "IN")["choice"]
-    assert view["month"] == "2027-01" and len(view["verdicts"]) == 2 and all(v["why"] for v in view["verdicts"])
+    assert view["month"] == "2027-01" and len(view["verdicts"]) == len(STRATEGIES) and all(v["why"] for v in view["verdicts"])
     assert api._market_view(world.desk, "US")["choice"] is None

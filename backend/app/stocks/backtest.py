@@ -118,7 +118,7 @@ def run(market_code: str, data: dict[str, list[Bar]], strategy: Strategy, capita
             if sym in history:
                 p["mark"] = today[sym].close
                 p["stop"], p["high"] = trailing_stop(history[sym], strategy, p["stop"], p["high"])
-                p["exit"] = should_exit(history[sym], strategy)
+                p["exit"] = should_exit(history[sym], strategy, p["day"])
         pending = []
         if len(held) < max_positions or any(p["exit"] for p in held.values()):
             if market_healthy(list(history.values()), strategy.trend_days)[0]:

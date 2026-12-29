@@ -9,7 +9,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Sequence
 
-from ..stocks.strategies import Bar, atr, sma
+from ..stocks.strategies import Bar, atr, rsi2, sma
 from . import costs
 
 MAX_COST_TO_RISK = 0.25         # stocks: round-trip cost against the planned loss
@@ -67,15 +67,6 @@ class Signal:
     stop_distance: float
     score: float
     why: str
-
-
-def rsi2(bars: Sequence[Bar]) -> float:
-    up = down = 0.0
-    recent = bars[-40:]
-    for a, b in zip(recent, recent[1:]):
-        change = b.close - a.close
-        up, down = (up + max(change, 0)) / 2, (down + max(-change, 0)) / 2
-    return 100 * up / (up + down) if up + down else 50.0
 
 
 def short_term(bars: Sequence[Bar]) -> Signal | None:

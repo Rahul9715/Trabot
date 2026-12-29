@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased: six strategies side by side
+- Four new stock strategies: Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on heavy volume. The automatic choice weighs all six.
+- Every evening each strategy puts forward its best trade. The Stocks tab shows them side by side, with the share of past trades that closed in profit, the usual win and loss, and the planned loss.
+- Strategies that clearly beat cash are ranked by chance of profit and largest fall. With six to choose from, the lead needed is larger, so luck isn't mistaken for skill more often.
+- `scripts/session_replay.py` replays past sessions with the news of the day (`scripts/news_history.py`, from GDELT) and learns from each result. Results are in `docs/STRATEGY_SELECTION.md`.
+
 ## Unreleased: automatic strategy choice
 - The stock desk chooses Momentum, Breakout or cash for each market once a month, from after-cost results over 36 months. It is the default on paper, and existing paper settings move to it once. Real money keeps its strategy, or copies the paper setting the first time a market is switched.
 - On the record so far, both markets start in cash. Test results are in `docs/STRATEGY_SELECTION.md`.

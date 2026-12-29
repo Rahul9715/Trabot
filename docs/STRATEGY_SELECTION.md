@@ -1,9 +1,9 @@
 # Automatic strategy choice
 
-The Stocks tab can choose its own strategy for each market: Momentum, Breakout, or **cash**, which means no new
-trades. This is the default on paper. The code is `backend/app/stocks/selector.py` and `tryouts.py`.
+The Stocks tab weighs six strategies for each market and trades the best one, or stays in **cash**, which means no new
+trades. This is the default on paper. The strategies are described in [STOCKS_DESK.md](STOCKS_DESK.md). The code is `backend/app/stocks/selector.py` and `tryouts.py`.
 
-**It does not find an edge, because the strategies have none to find.** What it does is keep the money out of
+**It does not find an edge, because none of the strategies has shown one.** What it does is keep the money out of
 strategies that haven't earned a place. Going by the record up to December 2026, both markets start in cash.
 
 ## How it works
@@ -16,9 +16,14 @@ strategies that haven't earned a place. Going by the record up to December 2026,
    six weeks back. A month with more than 4 sessions it couldn't follow is left out.
 3. **Choice.** On the last evening of a month, a strategy qualifies for the next month if, over the 36 months before:
    - at least 33 of those months are on record, with at least 20 closed trades, and
-   - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least one standard error.
+   - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least 1.59 standard errors.
 
-   The strongest one that qualifies is used all month. If none does, the desk stays in cash.
+   Those that qualify are ranked by chance of closing in profit and by risk (largest fall of the try-out). If none
+   does, the desk stays in cash.
+4. **Plans.** Every evening each strategy puts forward its best trade for the next session. The Stocks tab shows them
+   side by side: the stock, the share of the strategy's past trades that closed in profit, its usual win and loss, the
+   planned loss, and the average result of a trade that size. The best strategy that qualified is traded. If it leaves
+   places empty, the next one that qualified is used. The other plans are only shown.
 
 The choice and its reasons are written to the audit ledger and shown on the Stocks tab. No ledger, no new trades.
 
@@ -31,7 +36,107 @@ The choice and its reasons are written to the audit ledger and shown on the Stoc
 - The try-outs need "All liquid stocks" and the Scanner. With your own list they pause, the record goes out of date,
   and the choice becomes cash.
 
-## Test results
+## The six-strategy rule, fixed before testing
+
+This section was written and committed before the four new strategies were run on any prices.
+
+- **Strategies.** Momentum and Breakout, plus Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on
+  heavy volume. Each has one version with round-number settings. None of them will be adjusted after the test.
+- **Training sessions:** India up to October 2022, US up to February 2018.
+- **Validation sessions:** everything after that. No result from them is used to set anything. They are not fully fresh:
+  Momentum, Breakout and a similar dip rule were already judged on them.
+- **Earning a place.** The rule stays the same: 36 months, at least 33 on record, at least 20 closed trades, and a clear
+  lead over cash. With more strategies, one of them looks good by luck more often. So the lead needed goes up from 1.0 to
+  1.59 standard errors, which keeps the chance of a lucky pick the same as with two strategies.
+- **Choosing among those that qualify.** They are ranked by chance of closing in profit (share of closed trades that
+  made money after costs) and by risk (largest fall of the try-out). The best sum of the two ranks wins. A tie goes to
+  the larger lead over cash. If the winner has no trade that evening, the next one is used.
+- **Learned estimate for each trade.** A model is trained on the training sessions to predict a trade's chance of profit
+  and its result after costs. It gets a say only if, on the validation sessions, the tenth of trades it likes best made
+  money with a lead of at least 2 standard errors, and did better than the average trade. The lead is measured on
+  monthly averages, because trades of the same weeks move together.
+
+### Learning one session at a time, with the news of the day
+
+Also written before running it.
+
+- **Replay.** Trabot goes through real past sessions in order. Each evening it sees prices up to that close, and the news
+  of the day before (GDELT, a free archive that stamps each article with the day it was first seen; a day's file is
+  published the next morning). Every strategy puts forward its best trades. Trabot takes the best one or stays in cash.
+- **Learning.** When a trade closes, its real result after costs is compared with the prediction, and the model is
+  updated before the next session. It learns from every strategy's trades, not only the one it booked. No result is used
+  before the day the trade closed.
+- **Model.** Ridge regression, updated trade by trade. It predicts the result in units of planned risk, and the chance of
+  closing in profit. Inputs: the strategy, the stock's own numbers, the share of stocks in an uptrend, and the news (its
+  tone, conflict, and the share about business, oil, interest rates, tariffs and crashes), each compared with the
+  year before. No language model is used: it could already know how those days ended.
+- **Decision.** A trade needs a predicted result of at least 0.1 times the planned risk, after costs. Among those, the
+  highest chance of closing in profit wins. Every trade risks the same amount, so risk is equal by design.
+- **Learning sessions and checking sessions** are the training and validation sessions above, and are reported
+  separately. In the checking sessions it keeps learning, but only from trades that have already closed.
+- The same replay is run without news, to see whether news helps.
+
+## Results with six strategies
+
+**None of the six earns a place, so both markets stay in cash.** Learning from past sessions and news did not change that.
+
+### The automatic choice
+After costs, on every stock that was liquid on the day. "Try-out" is the 10-position account the choice reads. "Desk" is
+one account with the default money and limits, so a few lucky trades can decide it.
+
+| | India try-out, Nov 2022 to Dec 2026 | Closed in profit | India desk | US try-out, Mar 2018 to Dec 2026 | Closed in profit | US desk |
+|---|---|---|---|---|---|---|
+| Momentum | +28% | 33% | +37% | −49% | 26% | −65% |
+| Steady climbers | −5% | 30% | +13% | −16% | 29% | +116%, 24 trades |
+| Big move on heavy volume | −21% | 27% | −39% | −81% | 28% | −82% |
+| Breakout | −24% | 28% | +44% | −18% | 33% | −3% |
+| Quiet base breakout | −38% | 19% | −7% | −64% | 23% | +30% |
+| Dip in an uptrend | −107% | 44% | −9% | −365% | 34% | −65% |
+| **Automatic** | | | **0%, always cash** | | | **0%, always cash** |
+| Random choice each month, median | | | −11% | | | −72% |
+| Nifty 50 fund | | | +46% | | | |
+
+- Try-out figures are sums on a fixed amount of money, so they can go below −100%.
+- **Winning often is not enough.** Dip in an uptrend closed in profit most often in India, and lost the most money. Its
+  usual win over the last 36 months was 2.4% and its usual loss 4.3%.
+- The choice was cash in every month from 2014 on, in both markets.
+- Six other settings were run. One traded in India (1 of 50 months, +1%) and two in the US (3 and 5 of 106 months, −13%
+  and −11%). The rule was not changed because of them.
+
+### Learning session by session, with news
+News: 4,996 days of GDELT files from April 2013 to December 2026. 24 days are missing, most of them in June 2025.
+Results are in units of planned risk: −0.1 means losing a tenth of the amount risked on each trade, on average.
+
+| | India learning | **India checking** | US learning | **US checking** |
+|---|---|---|---|---|
+| Sessions | 2,370 (Apr 2013 to Oct 2022) | **1,030** (Nov 2022 to Dec 2026) | 1,238 (Apr 2013 to Feb 2018) | **2,209** (Mar 2018 to Dec 2026) |
+| Sessions it stayed in cash | 1,938 | 838 | 1,190 | 2,189 |
+| Average of every plan | −0.07 | −0.11 | −0.14 | −0.21 |
+| Average of the tenth it liked best | −0.09 | +0.11 | −0.14 | −0.21 |
+| ... lead in standard errors (2 needed) | −1.6 | **−0.3** | 0.4 | **−4.6** |
+| Its bookings | 264, 32% in profit | 82, 27% in profit | 25, 32% in profit | 5, 20% in profit |
+| Average of its bookings | −0.06 | +0.09 (0.0 standard errors) | −0.67 | −0.50 |
+| Without news: bookings, average | 248, +0.25 | 25, 0.00 | 20, −0.09 | none |
+
+- **It failed the test set beforehand, so it gets no say in any trade.** It is not part of the running app.
+- What it did learn is to stay out: it kept to cash on most sessions, because most plans lose money after costs.
+- Its chance of profit was honest. In India's checking sessions, trades it gave 22%, 28%, 32%, 38% and 46% closed in
+  profit 21%, 26%, 32%, 38% and 44% of the time. But a strategy's own past share of winners was about as accurate, so the
+  Stocks tab shows that simpler number.
+- News did not clearly help. In India the trades it liked best did better with news, but that came from a few busy months.
+
+### Limits of these tests
+- The checking sessions are not fully fresh, as said above. Truly unseen evidence only comes from here on.
+- The news measures are broad: tone, conflict and topics by country, from the words in article addresses. They don't say
+  which company an article is about.
+- GDELT changed how it scores tone in early 2015, which blurs the tone inputs for the year after. That is inside the
+  learning sessions.
+- Trades still open when the prices end are left out of the replay.
+- A stock is skipped in the replay while the same strategy already holds it.
+
+## Earlier test: Momentum and Breakout only
+
+This was the first version, with two strategies and a lead of 1.0 standard error.
 
 After costs, with the desk's default money and limits (₹25,000 and 2 positions in India, $263 and 1 position in the
 US), on every stock that was liquid on the day. The choice for a month only used earlier months.
@@ -68,7 +173,8 @@ In the Scanner's monthly momentum, months that followed a qualifying record retu
 for all months. A good recent record did not predict a good next month.
 
 ### How strict the rule is
-Not very. In a simulation of two strategies that only ever match cash, one of them qualified by luck in about 30% of
+Not very. In a simulation of two strategies that only ever match cash (six with the larger lead come out the same),
+one of them qualified by luck in about 30% of
 months, and at least once in three years about 76% of the time. A chosen strategy is worth trying on paper. It is not
 proof that it works. A stricter rule would almost never choose anything with only 36 months to go by.
 
@@ -79,4 +185,5 @@ proof that it works. A stricter rule would almost never choose anything with onl
 - The US data is third-party and may include some funds. No US fund was available to compare with.
 - The India data drops stocks a year after they are delisted, which flatters older results.
 
-Reproduce it with `python -m scripts.selector_backtest` from `backend/`. Data sources are in [SCANNER.md](SCANNER.md).
+Reproduce it with `python -m scripts.selector_backtest` from `backend/`, and the replay with `scripts.news_history` and
+`scripts.session_replay`. Data sources are in [SCANNER.md](SCANNER.md).

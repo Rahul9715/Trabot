@@ -24,13 +24,19 @@ In **approval** mode you approve each trade. In **automatic** mode the desk appr
 
 **Strategies** (long only, daily bars):
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
+- **Steady climbers:** the calmest stocks that rose at least 5% in six months. Wider stops, and the same exit as Momentum.
+- **Dip in an uptrend:** a sharp two-day fall in a stock above its 200-day average. Sells on the bounce, or after 10 sessions.
+- **Quiet base breakout:** a 20-day high after a spell of unusually small daily moves. Exits below the 50-day average.
+- **Big move on heavy volume:** up at least 4% on three times its usual volume, closing near the high. Sells after 40 sessions at the latest.
+
+None of the last four beat cash after costs on past prices ([STRATEGY_SELECTION.md](STRATEGY_SELECTION.md)).
 - **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
 
-**Which strategy:** by default Trabot chooses one for each market once a month, or stays in cash when neither has a good enough record. See [STRATEGY_SELECTION.md](STRATEGY_SELECTION.md).
+**Which strategy:** every evening each strategy puts forward its best trade. By default Trabot only trades the strategies that qualified for the month, best first, or stays in cash when none has a good enough record. See [STRATEGY_SELECTION.md](STRATEGY_SELECTION.md).
 
 **Stocks to check:** paper trading checks every liquid stock by default (about 1,000 in each market), using the list and prices the [Scanner](SCANNER.md) reads each evening. You can choose your own list of up to 100 instead. Real money starts with your own list.
 
-Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highest close. New trades need at least half the watchlist to be above its 200-day average.
+All start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highest close. Steady climbers uses 4 and 5. New trades need at least half the watchlist to be above its 200-day average.
 
 ## Default limits (₹50,000)
 

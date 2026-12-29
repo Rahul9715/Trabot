@@ -177,7 +177,7 @@ def overview(book: Book | None = None):
             "markets": [_market_view(d, c) for c in MARKETS],
             "stops_off_until": d.stops_off_until,
             "positions": [{**p, "stop": d.stop_price(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
-            "orders": s.all("SELECT * FROM orders WHERE side='BUY' ORDER BY created_at DESC, score DESC LIMIT 40"),
+            "orders": s.all("SELECT * FROM orders WHERE side='BUY' ORDER BY session_day DESC, rowid LIMIT 40"),
             "trades": s.all("SELECT * FROM trades ORDER BY id DESC LIMIT 50"),
             "alerts": s.all("SELECT * FROM alerts ORDER BY level, since"),
             "server_time": datetime.now().astimezone().isoformat()}
