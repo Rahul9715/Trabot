@@ -58,6 +58,7 @@ def rank(universe: Sequence[tuple[str, float, bool, float | None]]) -> list[str]
 PULLBACK, BREAKOUT = "PULLBACK", "BREAKOUT"
 MAX_SESSIONS = {PULLBACK: 10, BREAKOUT: 15}
 STOP_ATR = 2.5
+STOCK_TARGET_R = 5.0            # days-long and monthly stock trades sell at this many times the planned loss
 MAX_GAP_ATR = 0.5
 WARMUP = 201
 

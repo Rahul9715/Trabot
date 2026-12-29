@@ -82,6 +82,9 @@ class Scanner:
         self._retry: dict[str, datetime] = {}
         with store._connection() as c:
             c.executescript(SCHEMA + chances.SCHEMA)
+            # Stock trades opened by an older version have no target. Their planned loss gives the starting stop's distance.
+            c.execute("UPDATE paper_trades SET target=entry+direction*?*max_loss/(qty*fx) WHERE target IS NULL AND "
+                      "legs IS NULL AND closed_at IS NULL", (rules.STOCK_TARGET_R,))
 
     # ── settings and controls ───────────────────────────────────────────────
     @property
@@ -551,7 +554,7 @@ class Scanner:
             return self._note(x, refusal, skip=True)
         fee = costs.charges(style, "BUY" if side > 0 else "SELL", price, qty)
         self._open(x, day, qty=qty, fx=fx, entry=price, entry_charges=fee, stop=price - side * x["stop_distance"],
-                   target=price + side * rules.INTRADAY_TARGET_R * x["stop_distance"] if style == INTRADAY else None,
+                   target=price + side * (rules.INTRADAY_TARGET_R if style == INTRADAY else rules.STOCK_TARGET_R) * x["stop_distance"],
                    max_loss=qty * x["stop_distance"] * fx, tied=(qty * price + fee) * fx, mark=t.price, mark_at=t.at)
 
     def _enter_options(self, market: Market, session: Session) -> None:

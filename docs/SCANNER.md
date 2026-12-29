@@ -39,7 +39,13 @@ It uses the same read-only keys as the stock desk: `UPSTOX_ANALYTICS_TOKEN`, and
 2. **In the session** it enters setups at live prices, best-ranked first, and records why any setup was skipped.
 3. **Every 15 seconds** it checks open trades. Stops, targets and time limits work even when trading is off,
    halted or locked, and even if another step fails. Every stop keeps its starting percentage from the best price
-   since the trade opened, so it only moves in the trade's favour.
+   since the trade opened, so it only moves in the trade's favour. Every trade also closes at its target:
+
+   | Style | Target |
+   |---|---|
+   | Intraday | 2 times the planned loss |
+   | Held for days, and monthly | 5 times the planned loss. With the monthly stop of 20%, that is double the purchase price |
+   | Options | 60% of the spread's largest possible profit |
 
 Each style has its own ₹50,000 paper account, so their results can be compared. That is more paper money in
 total than the real account would hold.
@@ -95,6 +101,16 @@ R is the planned loss. The results for a single position don't compound.
 
 The days-long rules above were tested on the 500 most traded stocks, not 1,000.
 
+Trailing stops and targets were checked for the days-long rules in India on about 1,000 stocks, November 2022 to December
+2026, with one ₹50,000 position. They still lose, so they stay list only. These weren't tested again for the US.
+
+| Rule | Before | Trailing stop | Trailing stop and target (now used) |
+|---|---|---|---|
+| 20-day high | −78% | −86% | −86% |
+| Dip in an uptrend | +15% | +16% | +12% |
+
+The dip rule's single position was lucky: over all its trades it lost 0.08R a trade in the later half.
+
 **Monthly momentum is a lead, not a proven edge.** A review found that the first result published here, +130% with
 2 stocks, came from two trades (CUPID and RVNL). Without those two stocks it lost 38%. It also bought cash funds,
 which look strong to this rule because they hardly move, and the live limits would have stopped it early. Funds are
@@ -115,6 +131,9 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
   stop now trails 20% below the highest price, like every other stop. The same continuous run then lost 8% instead of
   making 43%, and the 14 later runs had a median of −10% instead of +33%. Before that, 2011 to October 2022, it made
   +307% instead of +476%.
+- **A target of 5 times the planned loss, used since then,** changes little with the trailing stop: −4% instead of −8% from
+  Nov 2022, and +342% instead of +307% before that. With 3 times, it is about 0% and +244%. With the stop that stays 20%
+  below the purchase, the target makes +26% instead of +43% from Nov 2022, and +606% instead of +476% before that.
 - Overlapping 36-month runs share most of their trades, so 14 runs are not 14 separate tests.
 - Many versions have now been compared on the later period (6 or 12 months, 1 to 10 stocks, with and without funds).
   It is no longer unseen for this rule.
