@@ -1,6 +1,7 @@
 """Potential trades: the log, what they would have made, what Trabot learns from them, and the Decisions tab."""
 import json
 import random
+import sqlite3
 from datetime import date, timedelta
 
 import pytest
@@ -56,6 +57,17 @@ def test_a_followed_trade_ends_at_its_target_unless_the_stop_was_touched_the_sam
     assert follow(chance(), [bar(0), bar(1), bar(2, 130)], rules)["mark"] == 130  # it opened above the target
     assert follow(chance(), [bar(0), bar(1), bar(2, high=125, low=80)], rules)["leave"] == "Stop hit"
     assert follow(chance(), [bar(0), bar(1), bar(2, high=125)])["status"] == "OPEN"  # no target
+
+
+def test_a_database_made_before_targets_still_works(world, tmp_path):  # noqa: F811
+    world.desk.cycle("IN")
+    path = tmp_path / "stocks.db"
+    with sqlite3.connect(path) as c:
+        c.execute("ALTER TABLE chances DROP COLUMN target")
+    world.open_desk()
+    world.data["IN"].bars = {"AAA": trend(date(2027, 1, 5)), "BBB": trend(date(2027, 1, 5), step=0.2)}
+    world.go("2027-01-05T17:00:00+05:30")
+    assert any(x["status"] == "OPEN" for x in world.desk.store.all("SELECT * FROM chances"))
 
 
 def test_the_desk_follows_with_its_own_target(world):  # noqa: F811
