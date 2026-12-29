@@ -22,7 +22,7 @@
 ## Unreleased: skipped trades are logged, followed and learned from
 - A new **Decisions** tab charts how many potential trades Trabot found, took and skipped, why it skipped them, and what they would have made after costs.
 - After every close, Trabot tests a fixed list of changes to its own choices on those results. A change must pass twice, the second time only on later trades, and is dropped when later trades no longer agree. The tab lists each change.
-- On past prices, two changes passed: in India, Breakout skips stocks that move more than 4% a day, and in the US, Breakout skips stocks more than 40% above their 200-day average. Details are in `docs/SKIPPED_TRADES.md`.
+- On past prices no change passes twice with the new stops and targets, so Trabot starts without any. Six are marked as noticed and need a second pass on live trades. Details are in `docs/SKIPPED_TRADES.md`.
 
 ## Unreleased: the Dashboard shows the Stocks and Scanner trades
 - Removed the old intraday engine: its strategies, agent switch, autonomy, session approvals, suggested trades, runtime settings, backtest and sandbox orders, with their routes. It kept trades only in memory and couldn't turn a suggestion into a trade.
