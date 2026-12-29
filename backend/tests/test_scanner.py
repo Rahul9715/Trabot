@@ -804,3 +804,20 @@ def test_the_scanner_cannot_reach_a_broker():
     for f in pathlib.Path(api.__file__).parent.glob("*.py"):
         text = f.read_text()
         assert ".post(" not in text.replace("@router.post(", "") and "broker import" not in text and "/order/" not in text
+
+
+def test_a_monthly_stop_stays_put_while_other_stops_trail(world):
+    t = bought(world)[0]
+    s, key = world.scanner, t["key"]
+    world.feeds["IN"].live[key]["price"] = t["entry"] * 1.2
+    world.cycle("2027-02-01T11:00:00+05:30")
+    after = world.trades(id=t["id"])[0]
+    assert after["stop"] == t["stop"] and after["high"] == pytest.approx(t["entry"] * 1.2)
+    s.store.run("UPDATE paper_trades SET style='SWING' WHERE id=?", t["id"])
+    world.feeds["IN"].live[key]["price"] = t["entry"] * 1.25
+    world.cycle("2027-02-01T11:01:00+05:30")
+    assert world.trades(id=t["id"])[0]["stop"] > t["stop"]
+    for style, trails in (("MONTHLY", False), ("SWING", True)):  # skipped trades are followed in the same way
+        bars = series(NEXT)
+        stop, _, _ = s._rules(style, "MOMENTUM" if style == "MONTHLY" else "BREAKOUT").after_close(bars, 1.0, 1.25, bars[-2].day)
+        assert (stop > 1.0) == trails
