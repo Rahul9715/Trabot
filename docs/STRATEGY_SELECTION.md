@@ -48,7 +48,28 @@ This section was written and committed before the four new strategies were run o
   the larger lead over cash. If the winner has no trade that evening, the next one is used.
 - **Learned estimate for each trade.** A model is trained on the training sessions to predict a trade's chance of profit
   and its result after costs. It gets a say only if, on the validation sessions, the tenth of trades it likes best made
-  money with a lead of at least 2 standard errors, and did better than the average trade.
+  money with a lead of at least 2 standard errors, and did better than the average trade. The lead is measured on
+  monthly averages, because trades of the same weeks move together.
+
+### Learning one session at a time, with the news of the day
+
+Also written before running it.
+
+- **Replay.** Trabot goes through real past sessions in order. Each evening it sees prices up to that close, and the news
+  of the day before (GDELT, a free archive that stamps each article with the day it was first seen; a day's file is
+  published the next morning). Every strategy puts forward its best trades. Trabot takes the best one or stays in cash.
+- **Learning.** When a trade closes, its real result after costs is compared with the prediction, and the model is
+  updated before the next session. It learns from every strategy's trades, not only the one it booked. No result is used
+  before the day the trade closed.
+- **Model.** Ridge regression, updated trade by trade. It predicts the result in units of planned risk, and the chance of
+  closing in profit. Inputs: the strategy, the stock's own numbers, the share of stocks in an uptrend, and the news (its
+  tone, conflict, and the share about business, oil, interest rates, tariffs and crashes), each compared with the
+  year before. No language model is used: it could already know how those days ended.
+- **Decision.** A trade needs a predicted result of at least 0.1 times the planned risk, after costs. Among those, the
+  highest chance of closing in profit wins. Every trade risks the same amount, so risk is equal by design.
+- **Learning sessions and checking sessions** are the training and validation sessions above, and are reported
+  separately. In the checking sessions it keeps learning, but only from trades that have already closed.
+- The same replay is run without news, to see whether news helps.
 
 ## Test results
 
