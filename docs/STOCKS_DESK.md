@@ -57,7 +57,7 @@ All are editable in the Stocks tab. Every new trade stops after a ₹5,000 fall 
 - At 20% it rarely matters: in the India backtest from November 2022 to December 2026 it changed no trade. The strategies' own stops were closer.
 - A maximum closer than the strategy's stop also changes the size of new trades, because risk per trade stays the same in rupees. Very low values make most trades fail the cost check.
 - **Turn off for this session** stops all stop-loss sales until 8 AM India time, which covers the India day and the US night after it. Then stops come back on, and a position already past its stop is sold at the next live price. Rule exits, selling by hand, loss limits and halts keep working.
-- Paper and real money have separate settings. The paper one also covers the Dashboard's intraday paper trades, which close at their stop when a live price passes it. Those trades don't close at their target by themselves.
+- Paper and real money have separate settings.
 
 A stop limits a loss, it doesn't cap it. If a stock gaps below its stop, the sale fills at the lower price.
 

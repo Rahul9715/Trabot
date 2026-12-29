@@ -8,7 +8,7 @@ export function StopLossPanel({books,...rest}){
   return <section className="panel">
     <div className="panel-title"><ShieldCheck/> Stop-loss</div>
     <p className="muted">A trade is closed once it loses this share of the money used in it. If the strategy's own stop is closer, that one is used.
-      It covers the Dashboard's trades and the Stocks tab.</p>
+      It covers the Stocks tab. Scanner trades have their own stops.</p>
     {books.map(b=><BookRow key={b.book} b={b} {...rest}/>)}
   </section>;
 }

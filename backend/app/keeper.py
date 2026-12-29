@@ -1,6 +1,6 @@
 """Keeps the NSE price feed connected and the global intelligence brief fresh, without anyone clicking.
 
-This only fetches information. It never starts the agent, releases the kill switch or places an order.
+This only fetches information. It never turns a desk on, clears a halt or places an order.
 """
 import threading
 from datetime import datetime, timedelta, timezone
@@ -50,7 +50,7 @@ def refresh_seconds(now: datetime) -> int:
 
 
 def feed_status(now: datetime) -> dict:
-    """LIVE is the only state that counts as ready. A price that arrives while the market is closed is an old one."""
+    """LIVE needs a price from the last few seconds. A price that arrives while the market is closed is an old one."""
     seen, is_open, opens = age(state.last_feed_at, now), market_open(now), None
     if not state.connected:
         code = "DISCONNECTED" if UPSTOX_ANALYTICS_TOKEN else "NO_TOKEN"
@@ -89,10 +89,9 @@ class Keeper:
         feed.start(feed.keys or INDEX_KEYS)
 
     def keep_intelligence(self) -> None:
-        """Only while the agent is on, because each refresh uses the search service and any AI key."""
         now = self.clock()
         seen = age(state.intelligence_updated_at, now)
-        if (not state.bot_enabled or state.intelligence_status == "UPDATING"
+        if (state.intelligence_status == "UPDATING"
                 or (seen is not None and seen < refresh_seconds(now))
                 or self._waiting(self.intelligence_tried, RETRY_SECONDS)):
             return

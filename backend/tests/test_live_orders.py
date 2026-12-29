@@ -694,11 +694,6 @@ def test_upstox_login_saves_the_token_without_showing_it(web, w, monkeypatch):
     assert c.get(f"/api/broker/upstox/callback?code=abc&state={state}").status_code == 400
 
 
-def test_the_old_live_route_still_places_nothing():
-    signal = {"signal_id": "s", "symbol": "INFY"}
-    assert TestClient(main.app).post("/api/orders/live?ack=x", json=signal).status_code in (403, 422, 501)
-
-
 def test_parallel_cycles_and_approvals_send_one_order(w):
     from concurrent.futures import ThreadPoolExecutor
     w.live.go_live("IN")

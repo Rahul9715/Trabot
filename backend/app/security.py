@@ -13,7 +13,6 @@ from . import auth
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 DEFAULT_BODY = 1024 * 1024
-BODY_LIMITS = {"/api/backtest/run": 20 * 1024 * 1024}   # inline candles
 AUTH_BODY = 8 * 1024
 # Only bodies that might hold a non-finite number get the slower full check.
 _SUSPECT = re.compile(rb"NaN|Infinity|[eE]\+?[0-9]{3}|[0-9]{300}|\x00")
@@ -74,7 +73,7 @@ class SecurityMiddleware:
 
         if method in SAFE_METHODS:
             return await self.app(scope, receive, send_with_headers)
-        limit = AUTH_BODY if path.startswith("/api/auth/") else BODY_LIMITS.get(path, DEFAULT_BODY)
+        limit = AUTH_BODY if path.startswith("/api/auth/") else DEFAULT_BODY
         body = bytearray()
         while True:
             message = await receive()
