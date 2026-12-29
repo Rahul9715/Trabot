@@ -42,7 +42,7 @@ def scanner() -> Scanner:
             _scanner = Scanner(Store(config.SCANNER_DB_PATH),
                                {"IN": IndiaFeed(api=stocks_api.desk().data["IN"]),
                                 "US": UsFeed(config.ALPACA_API_KEY_ID, config.ALPACA_API_SECRET_KEY)},
-                               lambda: stocks_api.desk().fx_rate("US"))
+                               lambda: stocks_api.desk().fresh_fx("US"))
         return _scanner
 
 

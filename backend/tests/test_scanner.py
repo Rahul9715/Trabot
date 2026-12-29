@@ -584,7 +584,8 @@ def option_trade(world):
 
 def test_option_spread_is_bought_on_the_first_expiry_with_enough_days(world):
     t = option_trade(world)[0]
-    assert t["expiry"] == t["exit_by"] == "2027-02-09" and t["qty"] == 65  # 2 February is one day away
+    assert t["expiry"] == "2027-02-09" and t["qty"] == 65       # 2 February is one day away
+    assert t["exit_by"] == "2027-02-08"                          # a Monday, the session before expiry
     assert [leg["side"] for leg in json.loads(t["legs"])] == [1, -1]
     assert t["max_loss"] <= 5_000 and t["stop"] == pytest.approx(t["entry"] / 2)
     assert t["pnl"] < 0  # the bid-ask gap and fees are already counted
@@ -596,11 +597,11 @@ def test_option_exits_at_target_stop_and_expiry(world):
     live = world.feeds["IN"].live
     live[long["key"]].update(bid=None)
     world.cycle("2027-02-01T10:00:00+05:30")
-    assert "two-sided" in world.alerts()[f"unprotected:{t['id']}"]
+    assert "nobody is bidding" in world.alerts()[f"unprotected:{t['id']}"]
     live[long["key"]].update(bid=long["bid"])
-    world.cycle("2027-02-09T09:20:00+05:30")
+    world.cycle("2027-02-08T15:09:00+05:30")
     assert world.trades(id=t["id"])[0]["closed_at"] is None
-    world.cycle("2027-02-09T09:31:00+05:30")
+    world.cycle("2027-02-08T15:10:00+05:30")
     done = world.trades(id=t["id"])[0]
     assert done["exit_reason"] == "Closed ahead of expiry"
     assert done["exit"] == pytest.approx(long["bid"] - short["ask"])
@@ -612,6 +613,7 @@ def test_an_option_leg_without_a_bid_is_settled_after_expiry(world):
     long, short = json.loads(t["legs"])
     feed = world.feeds["IN"]
     feed.live[long["key"]].update(bid=None)
+    feed.live["NSE_INDEX|Nifty 50"].update(price=long["strike"] + 40)  # worth something, so a missing bid is a gap in the data
     world.cycle("2027-02-09T15:20:00+05:30")
     assert world.trades(id=t["id"])[0]["closed_at"] is None
     world.cycle("2027-02-10T09:20:00+05:30")  # expired, but the closing price isn't available yet

@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
-from . import chances, fund, lessons, selector, tryouts
+from . import chances, events, fund, holidays, lessons, selector, tryouts
 from .data import DataError, Quote
 from .markets import MARKETS, CalendarError, Market, Session
 from .settings import DeskSettings
@@ -77,6 +77,8 @@ class Desk:
             c.executescript(chances.SCHEMA)
         self._next_scan: dict[str, datetime] = {}
         self._looked: dict[tuple, tuple] = {}
+        self.events = events.Watch(store, data, clock)
+        holidays.load(store)
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         saved = store.get("settings")
         if self.book == "PAPER" and saved and not store.get("auto_strategy"):
@@ -241,7 +243,7 @@ class Desk:
         self.store.run("UPDATE positions SET exit_reason='Closed by you' WHERE market=? AND symbol=?",
                        market, symbol)
 
-    def resolve_split(self, market: str, symbol: str, ratio: float) -> None:
+    def resolve_split(self, market: str, symbol: str, ratio: float, by: str = "user") -> None:
         """Unfreeze a position after a suspected split. ratio is new shares per old share; 1 means no split."""
         with self.lock:
             p = self._position(market, symbol)
@@ -253,7 +255,7 @@ class Desk:
             if qty <= 0:
                 raise DeskError("That ratio leaves no whole shares.")
             price = self.store.get(f"suspect:{market}:{symbol}", p["mark"])
-            self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor="user")
+            self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor=by)
             with self.store.tx() as c:
                 c.execute("UPDATE positions SET qty=?, entry=entry/?, stop=stop/?, high_close=high_close/?, "
                           "target=target/?, last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
@@ -283,6 +285,9 @@ class Desk:
             return True
         saved = self.store.get("fx")
         return bool(saved) and self.clock().date() - datetime.fromisoformat(saved["day"]).date() <= FX_MAX_AGE
+
+    def fresh_fx(self, code: str) -> float | None:
+        return self.fx_rate(code) if self._fx_fresh(code) else None
 
     def _refresh_fx(self) -> None:
         now = self.clock()
@@ -350,6 +355,7 @@ class Desk:
                     self.store.alert(code, "setup", missing, "SETUP")
                     return
                 self.store.clear(code, "setup")
+                holidays.refresh(self.store, self.data[code], code, self.clock())
                 session = market.current_session(self.clock())
                 self.store.clear(code, "calendar")
             except CalendarError as e:
@@ -362,12 +368,19 @@ class Desk:
             # Separate steps, so a failed scan can never stop position protection.
             for name, step in (("quotes", lambda: self._trade(market, session) if session else None),
                                ("scan", lambda: self._scan_if_due(market)),
-                               ("orders", lambda: self._expire(market))):
+                               ("orders", lambda: self._expire(market)),
+                               ("events", lambda: self._read_events(code))):
                 try:
                     if step() is not False:  # False: still waiting to retry, so keep the alert
                         self.store.clear(code, name)
                 except Exception as e:
                     self._fail(code, name, e)
+
+    def _read_events(self, code: str) -> bool:
+        held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
+        keys = self.data[code].keys() if held and hasattr(self.data[code], "keys") else {}
+        self.events.check(code, {s: keys.get(s, s) for s in held})
+        return False  # it sets and clears its own warning
 
     def _fail(self, code: str, step: str, error: Exception) -> None:
         if not isinstance(error, DataError):
@@ -521,11 +534,16 @@ class Desk:
     def _learn(self, market: Market, today) -> None:
         """Test the lessons on every potential trade so far. A change is written to the audit ledger first, or not made."""
         code, old = market.code, self.lessons(market.code)
-        rows = self.store.all("SELECT strategy, signal_day, risked, traits FROM chances WHERE source=? AND market=? AND "
-                              "again=0 AND risked IS NOT NULL AND signal_day<=?", self.source, code,
+        # A trade that was really made counts with its real result, unless you closed it yourself.
+        rows = self.store.all("SELECT c.strategy, c.signal_day, c.traits, COALESCE((SELECT SUM(t.net)/SUM(t.entry*t.qty)*"
+                              "COALESCE(c.entry,c.limit_price)/c.stop_distance FROM trades t WHERE c.ref IS NOT NULL AND t.market=c.market AND t.symbol=c.symbol "
+                              "AND t.strategy=c.strategy AND substr(t.opened_at,1,10)=c.session_day AND t.reason!='Closed by you' "
+                              "AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.market=t.market AND p.symbol=t.symbol AND "
+                              "p.opened_at=t.opened_at)), c.risked) risked FROM chances c WHERE c.source=? AND c.market=? AND "
+                              "c.again=0 AND c.signal_day<=?", self.source, code,
                               (today - timedelta(days=SETTLE_DAYS)).isoformat())
         seen = [lessons.Seen(x["strategy"], date.fromisoformat(x["signal_day"]), x["risked"], t["weak"], t)
-                for x in rows if x["strategy"] in STRATEGIES for t in [json.loads(x["traits"])]]
+                for x in rows if x["risked"] is not None and x["strategy"] in STRATEGIES for t in [json.loads(x["traits"])]]
         new, changes = lessons.learn(old, seen, today)
         if changes:
             self._event("STOCKS_LESSONS_CHANGED", {"market": code, "changes": changes})
@@ -868,11 +886,14 @@ class Desk:
             self.store.alert(code, f"unprotected:{symbol}", f"{symbol} stop can't be checked: {problem}", "ERROR")
             return
         self.store.clear(code, f"unprotected:{symbol}")
-        if p["frozen"]:
-            self.store.put(f"suspect:{code}:{symbol}", q.price)
-            return
-        if abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
-            self._freeze(p, q.price)
+        listed = self._listed_split(market, p, q)
+        if p["frozen"] or listed or abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
+            if p["frozen"]:
+                self.store.put(f"suspect:{code}:{symbol}", q.price)
+            else:
+                self._freeze(p, q.price)
+            if listed:
+                self._explain_split(market, p, *listed)
             return
         p["stop"], p["high_close"] = raise_stop(p["stop"], p["high_close"], q.price)
         self.store.run("UPDATE positions SET mark=?, mark_at=?, stop=MAX(stop,?), high_close=MAX(high_close,?) "
@@ -884,6 +905,21 @@ class Desk:
             reason = f"Target reached at {p['target']:.2f}"
         if reason:
             self._sell(market, p, q, reason)
+
+    def _listed_split(self, market: Market, p: dict, q: Quote) -> tuple[float, str] | None:
+        """A bonus or split that the exchange lists and that fits the price."""
+        code, symbol = market.code, p["symbol"]
+        checked = self.store.get(f"checked:{code}:{symbol}") or ""
+        scanned = "" if p["frozen"] else self.store.one("SELECT MAX(session_day) d FROM scans WHERE market=?", code)["d"] or ""
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"]))
+        return self.events.split(code, symbol, opened, max(checked, scanned) or None, p["last_close"], q.price, q.previous)
+
+    def _explain_split(self, market: Market, p: dict, ratio: float, text: str) -> None:
+        """On paper a listed split that fits the price is applied. live.py only suggests it."""
+        try:
+            self.resolve_split(market.code, p["symbol"], ratio, by="trabot")
+        except Exception:  # it stays paused for you to confirm, and other positions are still checked
+            log.exception("The %s split could not be applied", p["symbol"])
 
     def _adjusted(self, market: Market, p: dict, q: Quote) -> bool:
         """Whether the exchange changed the previous close, as it does for a bonus issue. A crash doesn't change it."""

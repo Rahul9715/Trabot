@@ -34,6 +34,7 @@ class Tick:
     lower: float | None = None  # circuit limits
     upper: float | None = None
     previous: float | None = None  # the last session's close, adjusted for a split or bonus
+    traded: bool = True         # False when the time is only that of the answer, because the exchange gave no last trade
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,8 @@ class IndiaFeed:
             for q in (page.get("data") or {}).values():
                 day, depth = q.get("ohlc") or {}, q.get("depth") or {}
                 key, traded = q.get("instrument_token") or "", q.get("last_trade_time")
-                if traded and int(traded) > 0:
+                dated = bool(traded and int(traded) > 0)
+                if dated:
                     at = datetime.fromtimestamp(int(traded) / 1000, timezone.utc)
                 elif q.get("timestamp") and key.startswith(("NSE_INDEX|", "NSE_FO|")):
                     at = datetime.fromisoformat(q["timestamp"])  # an index has no trades of its own
@@ -130,13 +132,13 @@ class IndiaFeed:
                 if not q.get("last_price"):
                     continue
                 bid, ask = (((depth.get(side) or [{}])[0]).get("price") for side in ("buy", "sell"))
-                if not (bid and ask and 0 < bid <= ask):
+                if bid and ask and bid > ask:  # one side alone is kept: an option can be sold to a buyer without a seller
                     bid = ask = None
                 out[key] = Tick(
                     float(q["last_price"]), at, _num(bid), _num(ask), _num(day.get("open")), _num(day.get("high")), _num(day.get("low")),
                     float(q.get("volume") or day.get("volume") or 0),
                     _num(q.get("lower_circuit_limit")), _num(q.get("upper_circuit_limit")),
-                    previous_close(q))
+                    previous_close(q), dated)
         return out
 
     def bars(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:

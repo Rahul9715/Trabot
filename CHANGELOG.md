@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: late holidays, options closed before expiry, listed splits, and learning from Scanner trades
+- **Holidays:** Trabot reads NSE's holiday list from Upstox four times a day, so a holiday announced during the year, such as an election day, stops trading in both tabs. The list can only add closed days. If it can't be read, the published calendar applies.
+- **Fresh prices:** an option spread opens only when both options traded in the last two minutes. Before, the index quote was the only check, and an index looks live even when the market is shut. US Scanner trades also wait when the USD/INR rate is more than five days old.
+- **Expiry:** index options are closed on the afternoon before expiry day (3:10 PM), and need at least 3 sessions until then to be bought. Before, they could be held into expiry morning. Open trades get the new rule when Trabot starts. On past prices this didn't raise profits, see `docs/SCANNER.md`.
+- Fixed: an option trade could get stuck when only one side of a quote was missing. Closing now needs a buyer for the option held and a seller for the other. On the last day, a worthless option nobody bids for counts as zero.
+- **Bonuses and splits:** for held stocks Trabot reads listed bonus issues, splits and news about them. When a listed one fits the price change, paper trades are adjusted by themselves. With real money it shows the ratio and waits for you.
+- **Learning:** the Scanner tests nine changes of its own on every followed setup and closed paper trade, with the same double test as the Stocks tab. A trade that was really made counts with its real result in both tabs, unless you closed it yourself.
+- The Scanner's days-long and monthly setups are followed with the target that real ones have.
+
 ## Unreleased: every Scanner trade has a target
 - Stock trades held for days and monthly picks had no target. They now close at 5 times their planned loss, like the Stocks tab. Intraday trades (2 times) and option spreads (60% of the largest profit) already had one.
 - Open trades without a target get one when Trabot starts.
