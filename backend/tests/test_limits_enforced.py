@@ -225,6 +225,76 @@ def test_automatic_mode_never_approves_real_trades_that_were_already_waiting(w):
     assert w.upstox.sent == []
 
 
+@pytest.mark.parametrize("change", ["stocks", "switch", "old database"])
+def test_real_trades_planned_again_in_automatic_mode_still_need_the_approval_they_waited_for(w, change):  # noqa: F811
+    w.live.go_live("IN")
+    w.go(EVENING)
+    waiting = {o["id"] for o in w.live.store.all("SELECT * FROM orders WHERE status='PROPOSED'")}
+    w.live.update_settings({"mode": "AUTO"})
+    if change == "stocks":
+        w.live.update_settings({"IN": {"symbols": w.live.settings.IN.symbols[::-1]}})
+    else:
+        w.live.switch(False)
+        if change == "old database":
+            w.live.store.run("UPDATE orders SET asked=NULL")
+        w.live.switch(True)
+    w.go("2027-01-04T17:05:00+05:30")
+    again = {o["id"]: o["status"] for o in w.live.store.all("SELECT * FROM orders")}
+    assert waiting and all(again[i] == "PROPOSED" for i in waiting)
+    w.data["IN"].prices = {s: b[-1].close for s, b in w.data["IN"].bars.items()}
+    w.go(MORNING)
+    assert w.upstox.sent == []
+
+
+def test_real_trades_automatic_mode_planned_itself_return_approved(w):  # noqa: F811
+    w.live.go_live("IN")
+    w.live.update_settings({"mode": "AUTO"})
+    w.go(EVENING)
+    before = {o["id"] for o in w.live.store.all("SELECT * FROM orders WHERE status='APPROVED'")}
+    w.live.switch(False)
+    w.live.switch(True)
+    w.go("2027-01-04T17:05:00+05:30")
+    assert before and before == {o["id"] for o in w.live.store.all("SELECT * FROM orders WHERE status='APPROVED'")}
+
+
+def test_approval_mode_returns_even_if_the_audit_ledger_is_broken(w, monkeypatch):  # noqa: F811
+    w.live.go_live("IN")
+    w.live.update_settings({"mode": "AUTO"})
+    w.go(EVENING)
+
+    def broken(*a, **k):
+        raise sqlite3.DatabaseError("broken")
+    monkeypatch.setattr("app.stocks.engine.record_event", broken)
+    w.live.ask_first()
+    assert w.live.settings.mode == "SEMI"
+    assert {o["status"] for o in w.live.store.all("SELECT * FROM orders")} == {"PROPOSED"}
+    assert any("audit" in a["message"] for a in w.live.store.all("SELECT * FROM alerts"))
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_waiting_trade_the_new_limits_refuse_is_cancelled_with_the_reason(world, approved):  # noqa: F811
+    world.desk.switch(True)
+    world.go(EVENING)
+    waiting = [o for o in world.orders() if o["market"] == "IN"]
+    if approved:
+        world.desk.decide(waiting[0]["id"], True)
+    world.desk.update_settings({"max_cost_to_risk": 0.02})
+    world.go("2027-01-04T17:05:00+05:30")
+    after = [o for o in world.orders() if o["market"] == "IN"]
+    assert waiting and {o["status"] for o in after} == {"CANCELLED"} and all("cost" in o["note"].lower() for o in after)
+    with pytest.raises(DeskError):
+        world.desk.decide(waiting[0]["id"], True)
+    world.desk.update_settings({"max_cost_to_risk": 0.25})
+    world.go("2027-01-04T17:06:00+05:30")
+    assert {o["status"] for o in world.orders() if o["market"] == "IN"} == {"PROPOSED"}
+
+
+def test_a_target_below_one_saved_by_an_older_version_still_loads(world):  # noqa: F811
+    world.desk.store.put("settings", {**world.desk.settings.model_dump(), "target_r": 0.5})
+    assert world.desk.settings.target_r == 1
+    assert world.desk.update_settings({"slippage_bps": 6}).target_r == 1
+
+
 def test_settings_changed_during_a_scan_are_used(world):  # noqa: F811
     six(world)
     world.desk._rescan("IN")

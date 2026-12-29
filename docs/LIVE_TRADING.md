@@ -27,7 +27,7 @@ Then open **Stocks**, choose **Real money** next to India or the United States a
 | Halt or kill switch | Cancels unfilled real buys and stops new ones in **both** markets. Stops keep running, and the orders held at Upstox stay there |
 | Stop-loss off (Dashboard) | Real positions have **no stop-loss** until 8 AM India time or until you turn it on. The orders held at Upstox are cancelled too, so the target is only watched by Trabot from then on. Needs a fresh authenticator code. Turning it on doesn't |
 
-Approval or automatic mode, the fall-from-peak halt and the server ceilings are shared by both real markets. Turning on automatic mode needs a fresh authenticator code, and trades that were already waiting still need your approval. Going back to approval mode needs no code. The fall that halts everything can be at most 30% of the capital of the markets on real money, and is lowered if a market leaves. Trades are sized to fit the server's limit for one order. Capital, risk per trade, daily loss limit and watchlist are set for each.
+Approval or automatic mode, the fall-from-peak halt and the server ceilings are shared by both real markets. Turning on automatic mode needs a fresh authenticator code, and trades that were already waiting still need your approval, also if they are cancelled and planned again. Going back to approval mode needs no code. The fall that halts everything can be at most 30% of the capital of the markets on real money, and is lowered if a market leaves. Trades are sized to fit the server's limit for one order. Capital, risk per trade, daily loss limit and watchlist are set for each.
 
 Paper and real trades have separate databases, so a paper position can never cause a real sale.
 

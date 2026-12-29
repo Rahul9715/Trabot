@@ -99,6 +99,8 @@ class Desk:
         saved = self.store.get("settings") or DeskSettings().model_dump()
         for code in MARKETS:
             saved[code]["universe"] = saved[code].get("universe") or self.default_universe
+        if 0 < saved.get("target_r", 0) < 1:  # an older version allowed this; it must not stop the desk from loading
+            saved["target_r"] = 1.0
         return DeskSettings.model_validate(saved)
 
     def update_settings(self, changes: dict) -> DeskSettings:
@@ -224,8 +226,8 @@ class Desk:
         self._set_status("APPROVED", "CANCELLED", note, code)
 
     def _set_status(self, old: str, new: str, note: str, code: str | None = None) -> None:
-        self.store.run("UPDATE orders SET status=?, note=?, updated_at=? WHERE status=? AND market=COALESCE(?,market)",
-                       new, note, utcnow(), old, code)
+        self.store.run("UPDATE orders SET status=?, asked=(status='PROPOSED'), note=?, updated_at=? "
+                       "WHERE status=? AND market=COALESCE(?,market)", new, note, utcnow(), old, code)
 
     def decide(self, order_id: str, approve: bool) -> dict:
         order = self.store.one("SELECT * FROM orders WHERE id=?", order_id)
@@ -700,6 +702,7 @@ class Desk:
                 "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}, {})
             if names == [fund.NAME] and not self.buys_funds:
                 outcome["note"] = "The choice is the Nifty 50 fund, which is only traded on paper for now"
+            self._drop_unplanned(c, code, nxt.day.isoformat(), decided, outcome.get("note"))
             plans = self._plans(market, cfg, {n: [x for x in v if x[0] not in held] for n, v in signals.items()},
                                 nxt.day.isoformat()[:7], names)
             if logs:
@@ -846,7 +849,9 @@ class Desk:
                 # A repeat scan revives cancelled orders: after a switch-off, a halt or a change of settings. It
                 # brings waiting ones up to date, but never makes a trade larger than you approved.
                 "ON CONFLICT(idem_key) DO UPDATE SET "
-                "status=CASE orders.status WHEN 'CANCELLED' THEN excluded.status ELSE orders.status END, "
+                # A real trade that was waiting for your approval when it was cancelled still needs it.
+                "status=CASE WHEN orders.status!='CANCELLED' THEN orders.status "
+                f"WHEN {int(self.book == 'LIVE')} AND COALESCE(orders.asked,1) THEN 'PROPOSED' ELSE excluded.status END, "
                 "qty=CASE WHEN orders.status='APPROVED' AND excluded.status='PROPOSED' THEN MIN(orders.qty,excluded.qty) "
                 "ELSE excluded.qty END, note='', "
                 "limit_price=excluded.limit_price, strategy=excluded.strategy, stop_distance=excluded.stop_distance, "
@@ -858,6 +863,17 @@ class Desk:
             planned.add(symbol)
             decided[key] = "PLANNED", ""
         return {"proposed": proposed, "refused": dict(list(refused.items())[:10])}, decided
+
+    @staticmethod
+    def _drop_unplanned(c, code: str, day: str, decided: dict, note: str | None) -> None:
+        """Cancel waiting trades that this scan no longer plans, so you can't approve numbers your limits refuse."""
+        planned = {s for (_, s), (what, _) in decided.items() if what == "PLANNED"}
+        why = {s: text for (_, s), (what, text) in decided.items() if what != "PLANNED" and text}
+        for o in c.execute("SELECT id, symbol FROM orders WHERE market=? AND session_day=? AND side='BUY' AND status IN "
+                           "('PROPOSED','APPROVED')", (code, day)).fetchall():
+            if o["symbol"] not in planned:
+                c.execute("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note=?, updated_at=? WHERE id=?",
+                          (why.get(o["symbol"]) or note or "No longer planned with your current settings", utcnow(), o["id"]))
 
     # ── trading: fresh quotes -> marks, exits, entries, limits ──────────────
     def _trade(self, market: Market, session: Session) -> None:
@@ -967,7 +983,7 @@ class Desk:
         if rate and self.day_pnl(code, day) * rate <= -cfg.daily_loss_limit and self.store.get(f"lock:{code}") != day:
             with self.store.tx():
                 self.store.put(f"lock:{code}", day)
-                self.store.run("UPDATE orders SET status='CANCELLED', note='Daily loss limit reached', updated_at=? "
+                self.store.run("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note='Daily loss limit reached', updated_at=? "
                                "WHERE market=? AND status IN ('PROPOSED','APPROVED')", utcnow(), code)
             self._event("STOCKS_DAILY_LOSS_LOCK", {"market": code, "day": day, "limit_inr": cfg.daily_loss_limit})
         pnl = self.total_pnl()
@@ -1028,7 +1044,7 @@ class Desk:
                     and self.store.cash(code, day) >= qty * price + fee:
                 self._open_position(c, o, qty, price, fee, q, day)
                 return
-            c.execute("UPDATE orders SET status='CANCELLED', note='Settled cash changed' "
+            c.execute("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note='Settled cash changed' "
                       "WHERE id=? AND status='FILLED'", (o["id"],))
         self._event("STOCKS_PAPER_BUY_ABANDONED", {"market": code, "symbol": symbol,
                      "reason": "Cancelled, or cash withdrawn, just before the fill"}, entity_id=o["id"])
