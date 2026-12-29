@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: skipped trades are logged, followed and learned from
+- A new **Decisions** tab charts how many potential trades Trabot found, took and skipped, why it skipped them, and what they would have made after costs.
+- After every close, Trabot tests a fixed list of changes to its own choices on those results. A change must pass twice, the second time only on later trades, and is dropped when later trades no longer agree. The tab lists each change.
+- On past prices, two changes passed: in India, Breakout skips stocks that move more than 4% a day, and in the US, Breakout skips stocks more than 40% above their 200-day average. Details are in `docs/SKIPPED_TRADES.md`.
+
 ## Unreleased: six strategies side by side
 - Four new stock strategies: Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on heavy volume. The automatic choice weighs all six.
 - Every evening each strategy puts forward its best trade. The Stocks tab shows them side by side, with the share of past trades that closed in profit, the usual win and loss, and the planned loss.

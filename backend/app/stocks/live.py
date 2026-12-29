@@ -14,6 +14,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timedelta
 
+from . import lessons
 from .broker import BrokerRejected, BrokerUnknown, LoginNeeded, OrderState, UpstoxBroker
 from .costs import order_charges
 from .data import DataError, Quote
@@ -58,6 +59,10 @@ class LiveDesk(Desk):
     def choice(self, code: str, month: str) -> dict:
         """The paper desk's choice. It decides which signals are used, and never whether real money is on."""
         return self.paper.choice(code, month)
+
+    def lessons(self, code: str) -> dict[str, dict]:
+        """Real money uses what the paper desk learned to skip. It never uses a lesson that allows more trades."""
+        return {k: v for k, v in self.paper.lessons(code).items() if not k.endswith(lessons.WEAK)}
 
     def choice_view(self, code: str) -> dict:
         return self.paper.choice_view(code)

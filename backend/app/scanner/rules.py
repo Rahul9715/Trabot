@@ -40,6 +40,9 @@ def momentum(bars: Sequence[Bar]) -> float | None:
     return gain / swing if swing > 0 else None
 
 
+MOMENTUM_REVIEW = 21            # sessions from one monthly review to the next
+
+
 def rank(universe: Sequence[tuple[str, float, bool, float | None]]) -> list[str]:
     """Best first, from (symbol, usual daily turnover, above its 200-day average, momentum).
 
@@ -122,6 +125,37 @@ def opening_range(open_: float, high: float, low: float, last: float, volume: fl
     return Signal("OPENING_RANGE", side, high if side > 0 else low, stop, relative,
                   f"Traded {relative:.0%} of a usual day's volume in the first 15 minutes, moving "
                   f"{'up' if side > 0 else 'down'} from {open_:.2f} to {last:.2f}.")
+
+
+def intraday_result(signal: dict, bars: Sequence[tuple]) -> tuple[float, float, str] | str:
+    """(entry, exit, why it ended) from the day's one-minute bars, or why it was never entered.
+
+    bars are (minutes after the open, open, high, low, close). When one minute touches both the stop and the target,
+    the stop counts. signal has direction, limit_price (the trigger) and stop_distance.
+    """
+    side, trigger, stop = signal["direction"], signal["limit_price"], signal["stop_distance"]
+    entry = None
+    for minute, open_, high, low, close in bars:
+        if entry is None:
+            if minute < RANGE_MINUTES:
+                continue
+            if minute >= LAST_ENTRY_MINUTE:
+                break
+            if side * ((high if side > 0 else low) - trigger) < 0:
+                continue
+            price = open_ if side * (open_ - trigger) > 0 else trigger
+            if side * (price - trigger) > 0.5 * stop:
+                return "Moved too far past its trigger before it could be entered"
+            entry = price * (1 + side * costs.SLIPPAGE)
+            open_ = price
+        elif minute >= SQUARE_OFF_MINUTE:
+            return entry, open_, "Closed before the end of the day"
+        if side * ((low if side > 0 else high) - (entry - side * stop)) <= 0:
+            out = entry - side * stop
+            return entry, min(open_, out) if side > 0 else max(open_, out), "Stop hit"
+        if side * ((high if side > 0 else low) - (entry + side * INTRADAY_TARGET_R * stop)) >= 0:
+            return entry, entry + side * INTRADAY_TARGET_R * stop, "Target reached"
+    return "Never reached its trigger" if entry is None else (entry, bars[-1][4], "Closed before the end of the day")
 
 
 # ── options: a debit spread in the direction of the underlying's trend ───────
