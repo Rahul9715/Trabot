@@ -671,6 +671,28 @@ def test_daily_loss_and_drawdown_stop_new_trades_in_that_style_only(world):
     assert s._blocked("MONTHLY", "2027-02-02") is None and s.pnl("MONTHLY") < -10_000
 
 
+@pytest.mark.parametrize("limits, trades", (({"max_positions": 2}, 2), ({"max_entries_per_day": 3}, 3), ({"trade": False}, 0), ({}, 5)))
+def test_each_styles_limits_decide_how_many_trades_open(world, limits, trades):
+    world.scanner.update_settings({"MONTHLY": limits})
+    assert len(bought(world)) == trades
+    world.cycle("2027-02-01T09:25:00+05:30", times=2)
+    assert len(world.trades(style="MONTHLY")) == trades
+
+
+def test_risk_and_capital_bound_every_scanner_trade(world):
+    world.scanner.update_settings({"capital": 100_000, "MONTHLY": {"risk_per_trade": 1_000}})
+    got = bought(world)
+    assert got and all(t["max_loss"] <= 1_000 and t["tied"] <= 20_100 for t in got)
+
+
+def test_a_split_also_moves_the_target(world):
+    t = bought(world)[0]
+    world.scanner.store.run("UPDATE paper_trades SET target=?, frozen='check' WHERE id=?", t["entry"] * 2, t["id"])
+    world.scanner.resolve_split(t["id"], 2)
+    after = world.trades(id=t["id"])[0]
+    assert after["target"] == pytest.approx(t["entry"]) and after["qty"] == t["qty"] * 2
+
+
 def test_halt_blocks_entries_but_stops_still_work(world):
     t = bought(world)[0]
     world.scanner.halt("test")

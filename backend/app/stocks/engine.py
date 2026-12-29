@@ -107,10 +107,17 @@ class Desk:
             self.store.put("settings", new.model_dump())
             for code in MARKETS:
                 self._fund(code, new.market(code).capital)
-                if new.market(code) != old.market(code):
+                before, after = old.market(code), new.market(code)
+                if not after.enabled and before.enabled:
+                    self._cancel_open("New trades are off for this market", code)
+                elif any(getattr(before, k) != getattr(after, k) for k in ("strategy", "universe", "symbols")):
+                    self._cancel_open("Your choice of strategy or stocks changed", code)  # the scan below plans again
+                if after != before:
                     self._rescan(code)
             if new.mode == "SEMI" and old.mode == "AUTO":
                 self._set_status("APPROVED", "PROPOSED", "Switched to approval mode")
+            elif new.mode == "AUTO" and old.mode == "SEMI":
+                self._set_status("PROPOSED", "APPROVED", "Switched to automatic mode")
             return new
 
     @property
@@ -209,6 +216,10 @@ class Desk:
             raise DeskError("That order doesn't exist.")
         if approve and not self.enters(order["market"]):
             raise DeskError("This book isn't taking new trades in that market. Turn the desk on first.")
+        if approve and not self.settings.market(order["market"]).enabled:
+            raise DeskError("Looking for new trades is off for that market. Turn it on in the limits first.")
+        if approve and self.store.get(f"lock:{order['market']}") == order["session_day"]:
+            raise DeskError("The daily loss limit was reached, so there are no new trades in that market today.")
         self._event("STOCKS_ORDER_APPROVED" if approve else "STOCKS_ORDER_DECLINED",
                      {"symbol": order["symbol"]}, actor="user", entity_id=order_id)
         # An approved order can still be declined until it fills.
@@ -806,9 +817,10 @@ class Desk:
                 "INSERT INTO orders (id,idem_key,market,symbol,side,qty,limit_price,status,strategy,"
                 "signal_day,session_day,stop_distance,score,rationale,created_at,updated_at) "
                 "VALUES (?,?,?,?,'BUY',?,?,?,?,?,?,?,?,?,?,?) "
-                # A repeat scan revives only orders that a switch-off or halt cancelled.
+                # A repeat scan revives only cancelled orders: after a switch-off, a halt or a change of settings.
                 "ON CONFLICT(idem_key) DO UPDATE SET status=excluded.status, qty=excluded.qty, note='', "
-                "updated_at=excluded.updated_at WHERE orders.status='CANCELLED'",
+                "limit_price=excluded.limit_price, strategy=excluded.strategy, stop_distance=excluded.stop_distance, "
+                "score=excluded.score, rationale=excluded.rationale, updated_at=excluded.updated_at WHERE orders.status='CANCELLED'",
                 (uuid.uuid4().hex, f"{market.code}:{symbol}:{e.signal_day}:BUY", market.code, symbol, size.qty,
                  round(e.limit, 2), "APPROVED" if desk.mode == "AUTO" else "PROPOSED", e.strategy,
                  e.signal_day.isoformat(), nxt.day.isoformat(), e.stop_distance, e.score, e.rationale,
@@ -941,8 +953,10 @@ class Desk:
         def wait(note: str) -> None:
             self._wait(o, note)
 
-        if not self.enters(code) or not cfg.enabled or self.store.get(f"lock:{code}") == day:
+        if not self.enters(code) or not cfg.enabled:
             return
+        if self.store.get(f"lock:{code}") == day:
+            return self._reject(o, "Daily loss limit reached")
         if not self._fx_fresh(code):
             return wait("Waiting: the USD/INR rate is out of date")
         problem = self._stale(q)

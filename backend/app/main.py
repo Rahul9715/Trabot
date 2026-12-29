@@ -12,7 +12,7 @@ from . import auth, keeper, llm, searxng
 from .security import SecurityMiddleware
 from .config import AI_WEB_SEARCH_ENABLED
 from .audit import init_audit, record_event, list_events, verify_chain
-from . import decisions
+from . import decisions, history
 from .scanner import api as scanner_api
 from .stocks import api as stocks_api
 
@@ -37,6 +37,7 @@ init_audit()
 app.include_router(stocks_api.router)
 app.include_router(scanner_api.router)
 app.include_router(decisions.router)
+app.include_router(history.router)
 upstox = UpstoxClient()
 oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 
@@ -55,7 +56,7 @@ def works_without_audit(method: str, path: str) -> bool:
         method == "POST" and path.startswith(("/api/stocks/positions/", "/api/scanner/trades/")) and path.endswith("/close"))
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/market/latest", "/api/intelligence/latest", "/api/stocks/overview",
-                   "/api/stocks/score", "/api/scanner/overview", "/api/decisions"}
+                   "/api/stocks/score", "/api/scanner/overview", "/api/decisions", "/api/history"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path

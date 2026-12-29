@@ -159,8 +159,8 @@ class Scanner:
             if not 0.01 <= ratio <= 100 or qty <= 0:
                 raise ScannerError("That ratio leaves no whole shares.")
             record_event("SCANNER_SPLIT_RESOLVED", {"symbol": t["symbol"], "ratio": ratio}, actor="user", entity_id=trade_id)
-            self.store.run("UPDATE paper_trades SET qty=?, entry=entry/?, stop=stop/?, high=high/?, last_close=?, "
-                           "frozen=NULL WHERE id=?", qty, ratio, ratio, ratio,
+            self.store.run("UPDATE paper_trades SET qty=?, entry=entry/?, stop=stop/?, high=high/?, target=target/?, last_close=?, "
+                           "frozen=NULL WHERE id=?", qty, ratio, ratio, ratio, ratio,
                            self.store.get(f"suspect:{trade_id}", t["last_close"] / ratio), trade_id)
             self.store.put(f"checked:{trade_id}", MARKETS[t["market"]].local_date(self.clock()).isoformat())
             self.store.clear(t["market"], f"frozen:{t['symbol']}")

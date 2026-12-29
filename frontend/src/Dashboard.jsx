@@ -2,11 +2,13 @@ import React,{useCallback,useEffect,useState} from 'react';
 import {Power,RadioTower} from 'lucide-react';
 import {StopLossPanel} from './StopLoss.jsx';
 import {ResearchPanels} from './Research.jsx';
+import {History} from './History.jsx';
 import {country,currency,money,signed,tone,when} from './format.js';
 
 const WAITING={PROPOSED:'Needs your approval',APPROVED:'Waiting for the market to open',SENT:'Sent to Upstox'};
 const FEED={LIVE:'Live',MARKET_CLOSED:'Connected, NSE is closed',WAITING:'Connected, waiting for prices',DISCONNECTED:'Connecting',NO_TOKEN:'Needs an Upstox token'};
 const INDEX={'NSE_INDEX|Nifty 50':'Nifty 50','NSE_INDEX|Nifty Bank':'Nifty Bank'};
+const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
 const sum=xs=>xs.some(x=>x==null)?null:xs.reduce((a,b)=>a+b,0);
 
 function what(t){
@@ -21,23 +23,25 @@ function stockDesk(d){
   const name=m=>`Stocks, ${country(m)}`;
   const rupees=(n,m)=>m==='US'&&Math.abs(n)>=0.005?(d.fx?n*d.fx.rate:null):n;
   return {id:'stocks'+d.mode,tab:'stocks',real,title:'Stocks',on:d.on,halted:d.halted,alerts:d.alerts,
+    capital:markets.map(m=>`${country(m.code)} ${rs(d.settings[m.code].capital)}`),capitalTotal:markets.reduce((a,m)=>a+d.settings[m.code].capital,0),mode:d.settings.mode==='AUTO'?'Trades by itself':'You approve each trade',
     pnl:d.total_pnl_inr,day:sum(markets.map(m=>rupees(m.day_pnl,m.code))),
     notes:markets.filter(m=>m.choice).map(m=>`Automatic choice for ${country(m.code)}: ${m.choice.order?.length?m.choice.order.map(x=>d.strategies[x]||x).join(', then '):'cash, no new trades'}.`),
     open:d.positions.map(p=>({key:p.market+p.symbol,symbol:p.symbol,desk:name(p.market),what:`Bought ${p.qty}`,cur:currency(p.market),entry:p.entry,last:p.mark,at:p.mark_at,
       stop:p.stop,stopsOff:!!d.stops_off_until,target:p.target,pnl:(p.mark-p.entry)*p.qty-p.entry_charges,pnlCur:currency(p.market),
       state:p.frozen?'Needs your answer':p.exit_reason?'Selling when the market is open':''})),
     waiting:d.orders.filter(o=>WAITING[o.status]).map(o=>({key:o.id,symbol:o.symbol,desk:name(o.market),why:o.rationale,cur:currency(o.market),price:o.limit_price,qty:o.qty,status:WAITING[o.status]})),
-    closed:d.trades.map(t=>({key:t.id,symbol:t.symbol,desk:name(t.market),what:`Bought ${t.qty}`,cur:currency(t.market),entry:t.entry,exit:t.exit,pnl:t.net,pnlCur:currency(t.market),why:t.reason,at:t.closed_at}))};
+    closed:d.trades};
 }
 function scanner(d){
   const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
   const stopped=d.styles.filter(s=>s.stopped).map(s=>s.label);
   const row=t=>({key:t.id,symbol:t.symbol,desk:label[t.style],what:what(t),cur:currency(t.market),entry:t.entry,pnl:t.pnl,pnlCur:'INR'});
   return {id:'scanner',tab:'scanner',real:false,title:'Scanner',on:d.on,halted:d.halted,alerts:d.alerts,
+    capital:[`${d.styles.length} separate practice accounts, one for each style`],capitalTotal:d.settings.capital,capitalEach:true,mode:'Trades by itself',
     pnl:sum(d.styles.map(s=>s.pnl)),day:sum(d.styles.map(s=>s.day_pnl)),notes:stopped.length?[`Stopped after losses: ${stopped.join(', ')}.`]:[],
     open:d.open.map(t=>({...row(t),last:t.mark,at:t.mark_at,stop:t.stop,target:t.target,state:t.frozen?'Needs your answer':t.exit_reason?'Closing at the next live price':''})),
     waiting:(d.on&&!d.halted?d.styles:[]).flatMap(s=>s.setups.filter(x=>x.status==='WAITING').map(x=>({key:x.id,symbol:x.symbol,desk:s.label,why:x.why,cur:currency(x.market),price:x.price,status:'Waiting for its price'}))),
-    closed:d.closed.map(t=>({...row(t),exit:t.exit,why:t.exit_reason,at:t.closed_at}))};
+    closed:d.closed};
 }
 
 export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
@@ -66,7 +70,6 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
   const open=list('open'),waiting=list('waiting');
   // The scanner keeps spare setups in case a better one doesn't fill, so only its first few are shown here.
   const spare=waiting.filter(t=>t.tab==='scanner').slice(5),shownWaiting=waiting.filter(t=>!spare.includes(t));
-  const closed=list('closed').sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,10);
   const problems=(desks||[]).flatMap(d=>d.alerts.filter(a=>a.level==='ERROR').map(a=>({...a,id:d.id+a.market+a.code,desk:d})));
   const tickRows=Object.entries(ticks);
   const name=x=><td><b>{x.symbol}</b> {x.real&&<span className="pill red">Real money</span>}<div className="muted small">{x.desk}</div></td>;
@@ -90,10 +93,12 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
     {!desks?!failed&&<section className="panel"><p className="muted">Loading your trades…</p></section>:<>
       <div className="scan-styles">{desks.map(d=><section key={d.id} className={'panel'+(d.real?' real-book':'')}>
         <div className="panel-title"><span>{d.title}</span><span className={'pill '+(d.real?'red':'green')}>{d.real?'REAL MONEY':'Paper money'}</span></div>
-        <div className="kv"><span>New trades</span><b className={d.halted?'red':''}>{d.halted?'Halted':d.on?'On':'Off'}</b></div>
+        <div className="kv"><span>New trades</span><b className={d.halted?'red':''}>{d.halted?'Halted':d.on?d.mode:'Off'}</b></div>
+        <div className="kv"><span>Starting capital{d.capitalEach?' for each style':''}</span><b>{rs(d.capitalTotal)}</b></div>
         <div className="kv"><span>Result after costs</span><b className={tone(d.pnl)}>{signed(d.pnl)}</b></div>
         <div className="kv"><span>Since last close</span><b className={tone(d.day)}>{signed(d.day)}</b></div>
         <div className="kv"><span>Open trades</span><b>{d.open.length}</b></div>
+        <p className="muted small">{d.capital.join(', ')}</p>
         {d.notes.map(n=><p key={n} className="muted small">{n}</p>)}
         <button className="secondary" onClick={()=>setTab(d.tab)}>Open {d.title}</button>
       </section>)}</div>
@@ -117,13 +122,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
         {spare.length>0&&<p className="muted small">The Scanner tab has {spare.length} more setups. It takes the best ones that fit its limits.</p>}
       </section>
 
-      <section className="panel">
-        <div className="panel-title"><span>Latest closed trades</span></div>
-        {closed.length===0?<p className="muted">No closed trades yet.</p>:
-        <div className="table-wrap"><table><thead><tr><th>Name</th><th>Trade</th><th>Entry</th><th>Exit</th><th>Result after costs</th><th>Why it closed</th><th>Closed</th></tr></thead>
-        <tbody>{closed.map(t=><tr key={t.id}>{name(t)}<td>{t.what}</td><td>{money(t.entry,t.cur)}</td><td>{money(t.exit,t.cur)}</td>
-          <td className={tone(t.pnl)}>{signed(t.pnl,t.pnlCur)}</td><td>{t.why}</td><td>{when(t.at)}</td></tr>)}</tbody></table></div>}
-      </section>
+      <History call={call} live={live} closed={list('closed').length}/>
     </>}
 
     <StopLossPanel books={status.stop_losses} call={call} refresh={refresh} setError={setError} setNotice={setNotice}/>

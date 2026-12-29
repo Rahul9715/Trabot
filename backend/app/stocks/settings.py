@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .strategies import TARGET_R
 
+MAX_DRAWDOWN_SHARE = 0.30
 _SYMBOL = re.compile(r"^[A-Z0-9&.\-]{1,20}$")
 
 # Large, liquid names as a starting point. This is a watchlist, not a recommendation.
@@ -81,4 +82,9 @@ class DeskSettings(BaseModel):
                 data[key] = {**data[key], **value}
             else:
                 data[key] = value
-        return DeskSettings.model_validate(data)
+        new = DeskSettings.model_validate(data)
+        # Checked on changes only, so limits saved by an older version still load.
+        if new.max_drawdown > MAX_DRAWDOWN_SHARE * (new.IN.capital + new.US.capital):
+            raise ValueError(f"The fall that halts everything can't be more than {MAX_DRAWDOWN_SHARE:.0%} of the capital "
+                             "of both markets")
+        return new

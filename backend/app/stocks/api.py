@@ -129,6 +129,8 @@ def _do(action):
     except ValidationError as e:
         first = e.errors()[0]
         raise HTTPException(422, f"{'.'.join(map(str, first['loc']))}: {first['msg'].removeprefix('Value error, ')}".lstrip(": "))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 def _market_view(d: Desk, code: str) -> dict:

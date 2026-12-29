@@ -8,7 +8,7 @@ const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',mon
 const CUR={IN:'INR',US:'USD'};
 const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',SENT:'Sent to Upstox',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
 const FIELDS=[
-  ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹)',50],['daily_loss_limit','Daily loss limit (₹)',50],
+  ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹, before costs)',50],['daily_loss_limit','Daily loss limit (₹)',50],
   ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
 ];
 
@@ -255,7 +255,7 @@ function SettingsForm({d,codes,save:send,busy}){
   return <section className="panel">
     <div className="panel-title"><span>{d.mode==='LIVE'?'Real-money limits and watchlists':'Limits and watchlists'}</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
     <div className="config-grid">
-      {field('Halt everything after losing this much from the peak (₹)',f.max_drawdown,v=>set(null,'max_drawdown',v),500)}
+      {field('Halt everything after losing this much from the peak (₹, at most 30% of the capital)',f.max_drawdown,v=>set(null,'max_drawdown',v),500)}
       {field('Skip a trade if costs exceed this share of its risk (0.25 = 25%)',f.max_cost_to_risk,v=>set(null,'max_cost_to_risk',v),0.05)}
     </div>
     <div className="stock-markets">{codes.map(c=><fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>

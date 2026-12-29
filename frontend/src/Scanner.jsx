@@ -15,7 +15,7 @@ const EVIDENCE={
   MONTHLY:'About level with a Nifty 50 fund: +43% against +46% from Nov 2022 to Dec 2026, in 78 trades. It fell 37% at its worst.',
   OPTIONS:'About break-even on Nifty from 2022 to 2026, with large swings. Not tested on stock options.',
 };
-const FIELDS=[['risk_per_trade','Risk per trade (₹)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
+const FIELDS=[['risk_per_trade','Risk per trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
 
 function what(t){
   if(!t.legs) return `${t.direction>0?'Bought':'Sold short'} ${t.qty}`;

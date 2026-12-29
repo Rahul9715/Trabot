@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased: every limit checked, starting capital and full trade history on the Dashboard
+- Fixed: a waiting trade survived a change of strategy, a stock taken off your list, or turning a market off. It is now dropped, and the plan is made again with the new settings.
+- Fixed: a trade planned again after a change kept its old strategy, stop and price limit.
+- Fixed: switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined.
+- Fixed: Approve is refused, with the reason, when the market is off or its daily loss limit was reached. Before, it did nothing.
+- Fixed: a confirmed split left a Scanner trade's target at the old price.
+- The fall that halts everything can't be set above 30% of the capital of both markets.
+- The Dashboard shows each tab's starting capital (₹50,000 for the Stocks tab: ₹25,000 for each market), its mode, and every closed trade since the start, with a download (`/api/history`).
+- `backend/tests/test_limits_enforced.py` checks each limit by the trades it allows.
+
 ## Unreleased: a plain Nifty 50 fund as a seventh option
 - India's automatic choice can now pick NIFTYBEES, a fund that owns the whole Nifty 50, on paper only. It is held for as long as it is chosen, also in weak markets.
 - It must pass the same rule as the strategies. On the record to December 2026 it doesn't: +22% against +18% for a deposit over 36 months, which is too close to call. India stays in cash.
