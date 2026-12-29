@@ -1,0 +1,936 @@
+{
+  "data": {
+    "sessions": 493,
+    "first": "2023-01-02",
+    "last": "2025-01-01"
+  },
+  "lot_size": 65,
+  "capital": 50000.0,
+  "base": {
+    "costs": {
+      "schedule": "https://upstox.com/brokerage-charges/ checked 2026-12-17",
+      "slippage_per_leg": "max(0.1, 0.5% of premium)"
+    },
+    "walk_forward_oos": {
+      "trades": 124,
+      "trading_days": 124,
+      "trades_per_day": 1.0,
+      "win_rate": 0.4032,
+      "avg_win": 2171.8165,
+      "avg_loss": -1652.8408,
+      "expectancy": -110.6403,
+      "t_stat": -0.5462,
+      "profit_factor": 0.8878,
+      "gross_total": 15314.0,
+      "costs_total": 29033.3975,
+      "costs_pct_of_gross_abs": 1.8959,
+      "net_total": -13719.3975,
+      "return_pct": -27.4388,
+      "max_drawdown": -28720.2505,
+      "max_drawdown_pct": -57.4405,
+      "worst_day": -3225.6737,
+      "best_day": 6514.4202,
+      "positive_days_pct": 40.3226,
+      "daily_sharpe_annualised": -0.7756,
+      "avg_order_value": 4511.2327
+    },
+    "oos_gross_no_costs": 15314.0,
+    "folds": [
+      {
+        "test_month": "2023-07",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -21080.1704,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-08",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -30032.1931,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-09",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -31949.0716,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-10",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -34441.2839,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-11",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -33920.3841,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-12",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -27289.2262,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-01",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -26918.3422,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-02",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 0.5,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -9283.2414,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-03",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -8292.2944,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-04",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 8545.6244,
+        "traded": true,
+        "test_trades": 20,
+        "test_net": -11505.5224
+      },
+      {
+        "test_month": "2024-05",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 9752.2191,
+        "traded": true,
+        "test_trades": 22,
+        "test_net": 6212.0804
+      },
+      {
+        "test_month": "2024-06",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 19696.3477,
+        "traded": true,
+        "test_trades": 18,
+        "test_net": -1205.9204
+      },
+      {
+        "test_month": "2024-07",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 29144.6454,
+        "traded": true,
+        "test_trades": 22,
+        "test_net": 1604.5396
+      },
+      {
+        "test_month": "2024-08",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 10040.7554,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -3100.5137
+      },
+      {
+        "test_month": "2024-09",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 9287.314,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -5724.061
+      },
+      {
+        "test_month": "2024-10",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -339.3723,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-11",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -5771.6228,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-12",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -9573.0979,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2025-01",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -15886.1834,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      }
+    ],
+    "all_params_full_period": {
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3415,
+        "expectancy": -248.8434,
+        "gross_total": -14924.0,
+        "costs_total": 107506.9643,
+        "net_total": -122430.9643,
+        "max_drawdown": -122430.9643
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3923,
+        "expectancy": -278.4082,
+        "gross_total": -29077.75,
+        "costs_total": 107899.0982,
+        "net_total": -136976.8482,
+        "max_drawdown": -136976.8482
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.311,
+        "expectancy": -211.1884,
+        "gross_total": 4010.5,
+        "costs_total": 107915.2158,
+        "net_total": -103904.7158,
+        "max_drawdown": -103904.7158
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3679,
+        "expectancy": -216.0226,
+        "gross_total": 2138.5,
+        "costs_total": 108421.6075,
+        "net_total": -106283.1075,
+        "max_drawdown": -106968.0904
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.3585,
+        "expectancy": -215.096,
+        "gross_total": -6038.5,
+        "costs_total": 99573.626,
+        "net_total": -105612.126,
+        "max_drawdown": -106173.3872
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.4196,
+        "expectancy": -237.7858,
+        "gross_total": -16724.5,
+        "costs_total": 100028.3332,
+        "net_total": -116752.8332,
+        "max_drawdown": -118101.979
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.3198,
+        "expectancy": -190.2013,
+        "gross_total": 6152.25,
+        "costs_total": 99541.0668,
+        "net_total": -93388.8168,
+        "max_drawdown": -95220.8244
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.3849,
+        "expectancy": -182.056,
+        "gross_total": 10682.75,
+        "costs_total": 100072.2562,
+        "net_total": -89389.5062,
+        "max_drawdown": -103148.7729
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.381,
+        "expectancy": -193.1904,
+        "gross_total": 12561.25,
+        "costs_total": 105872.2118,
+        "net_total": -93310.9618,
+        "max_drawdown": -97093.8307
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.4327,
+        "expectancy": -190.8404,
+        "gross_total": 13750.75,
+        "costs_total": 105926.6589,
+        "net_total": -92175.9089,
+        "max_drawdown": -98243.0939
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.3313,
+        "expectancy": -202.6405,
+        "gross_total": 7572.5,
+        "costs_total": 105447.8822,
+        "net_total": -97875.3822,
+        "max_drawdown": -102460.4855
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.3872,
+        "expectancy": -188.3243,
+        "gross_total": 14699.75,
+        "costs_total": 105660.4079,
+        "net_total": -90960.6579,
+        "max_drawdown": -97197.0016
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.3825,
+        "expectancy": -193.5065,
+        "gross_total": 4650.75,
+        "costs_total": 97727.3965,
+        "net_total": -93076.6465,
+        "max_drawdown": -101443.1149
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.447,
+        "expectancy": -184.79,
+        "gross_total": 8911.5,
+        "costs_total": 97795.5104,
+        "net_total": -88884.0104,
+        "max_drawdown": -100554.4047
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.3285,
+        "expectancy": -229.9868,
+        "gross_total": -13585.0,
+        "costs_total": 97038.66,
+        "net_total": -110623.66,
+        "max_drawdown": -119449.035
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.3929,
+        "expectancy": -213.0169,
+        "gross_total": -5320.25,
+        "costs_total": 97140.871,
+        "net_total": -102461.121,
+        "max_drawdown": -114975.1279
+      }
+    }
+  },
+  "low_slippage": {
+    "costs": {
+      "schedule": "https://upstox.com/brokerage-charges/ checked 2026-12-17",
+      "slippage_per_leg": "max(0.05, 0.1% of premium)"
+    },
+    "walk_forward_oos": {
+      "trades": 224,
+      "trading_days": 224,
+      "trades_per_day": 1.0,
+      "win_rate": 0.4018,
+      "avg_win": 2295.1859,
+      "avg_loss": -1575.6969,
+      "expectancy": -20.4315,
+      "t_stat": -0.1385,
+      "profit_factor": 0.9783,
+      "gross_total": 28154.75,
+      "costs_total": 32731.401,
+      "costs_pct_of_gross_abs": 1.1626,
+      "net_total": -4576.651,
+      "return_pct": -9.1533,
+      "max_drawdown": -23638.9734,
+      "max_drawdown_pct": -47.2779,
+      "worst_day": -3162.3341,
+      "best_day": 7089.8224,
+      "positive_days_pct": 40.1786,
+      "daily_sharpe_annualised": -0.1463,
+      "avg_order_value": 4516.8905
+    },
+    "oos_gross_no_costs": 28154.75,
+    "folds": [
+      {
+        "test_month": "2023-07",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -14435.2041,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-08",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -24394.7402,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-09",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -26673.0859,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-10",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -29098.178,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-11",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -27810.9739,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2023-12",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -21843.3856,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-01",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 2,
+          "target_frac": 0.5,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -21421.1655,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      },
+      {
+        "test_month": "2024-02",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 130.9752,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -9003.0607
+      },
+      {
+        "test_month": "2024-03",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 1887.8099,
+        "traded": true,
+        "test_trades": 18,
+        "test_net": 7382.7732
+      },
+      {
+        "test_month": "2024-04",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 19578.7725,
+        "traded": true,
+        "test_trades": 20,
+        "test_net": -10221.7381
+      },
+      {
+        "test_month": "2024-05",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 17476.0023,
+        "traded": true,
+        "test_trades": 22,
+        "test_net": 8171.2578
+      },
+      {
+        "test_month": "2024-06",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 28583.1382,
+        "traded": true,
+        "test_trades": 18,
+        "test_net": 758.4919
+      },
+      {
+        "test_month": "2024-07",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 38766.9794,
+        "traded": true,
+        "test_trades": 22,
+        "test_net": 3444.2143
+      },
+      {
+        "test_month": "2024-08",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 19829.0335,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -1973.9701
+      },
+      {
+        "test_month": "2024-09",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 19899.6879,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -4620.5783
+      },
+      {
+        "test_month": "2024-10",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 10943.5077,
+        "traded": true,
+        "test_trades": 22,
+        "test_net": -716.0591
+      },
+      {
+        "test_month": "2024-11",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 1.0,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 5878.0272,
+        "traded": true,
+        "test_trades": 18,
+        "test_net": 4331.4227
+      },
+      {
+        "test_month": "2024-12",
+        "params": {
+          "or_minutes": 30,
+          "width_steps": 4,
+          "target_frac": 0.5,
+          "stop_frac": 0.3,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": 2693.4403,
+        "traded": true,
+        "test_trades": 21,
+        "test_net": -2129.4046
+      },
+      {
+        "test_month": "2025-01",
+        "params": {
+          "or_minutes": 15,
+          "width_steps": 4,
+          "target_frac": 0.5,
+          "stop_frac": 0.5,
+          "last_entry_minute": 180,
+          "exit_minute": 360
+        },
+        "train_net": -5318.0583,
+        "traded": false,
+        "test_trades": 0,
+        "test_net": 0.0
+      }
+    ],
+    "all_params_full_period": {
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3659,
+        "expectancy": -165.4217,
+        "gross_total": -12411.75,
+        "costs_total": 68975.723,
+        "net_total": -81387.473,
+        "max_drawdown": -81707.4685
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.4167,
+        "expectancy": -197.9048,
+        "gross_total": -28265.25,
+        "costs_total": 69103.9187,
+        "net_total": -97369.1687,
+        "max_drawdown": -98162.462
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3354,
+        "expectancy": -125.5977,
+        "gross_total": 7306.0,
+        "costs_total": 69100.0726,
+        "net_total": -61794.0726,
+        "max_drawdown": -62053.467
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 492,
+        "win_rate": 0.3902,
+        "expectancy": -136.987,
+        "gross_total": 1885.0,
+        "costs_total": 69282.5849,
+        "net_total": -67397.5849,
+        "max_drawdown": -68519.7281
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.3686,
+        "expectancy": -144.0881,
+        "gross_total": -4361.5,
+        "costs_total": 66385.7625,
+        "net_total": -70747.2625,
+        "max_drawdown": -80186.1735
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.4277,
+        "expectancy": -167.1435,
+        "gross_total": -15512.25,
+        "costs_total": 66555.2088,
+        "net_total": -82067.4588,
+        "max_drawdown": -94737.2183
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.3279,
+        "expectancy": -126.9933,
+        "gross_total": 3984.5,
+        "costs_total": 66338.2158,
+        "net_total": -62353.7158,
+        "max_drawdown": -87668.1196
+      },
+      "{\"or_minutes\": 15, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 491,
+        "win_rate": 0.391,
+        "expectancy": -122.023,
+        "gross_total": 6620.25,
+        "costs_total": 66533.55,
+        "net_total": -59913.3,
+        "max_drawdown": -93214.493
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.4037,
+        "expectancy": -124.5522,
+        "gross_total": 7533.5,
+        "costs_total": 67692.1992,
+        "net_total": -60158.6992,
+        "max_drawdown": -65128.9704
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.4596,
+        "expectancy": -116.1684,
+        "gross_total": 11677.25,
+        "costs_total": 67786.5717,
+        "net_total": -56109.3217,
+        "max_drawdown": -63567.9768
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.354,
+        "expectancy": -131.5972,
+        "gross_total": 3994.25,
+        "costs_total": 67555.6832,
+        "net_total": -63561.4332,
+        "max_drawdown": -69225.0543
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 2, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 483,
+        "win_rate": 0.412,
+        "expectancy": -113.2826,
+        "gross_total": 12980.5,
+        "costs_total": 67695.9856,
+        "net_total": -54715.4856,
+        "max_drawdown": -62986.0777
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.3971,
+        "expectancy": -121.1194,
+        "gross_total": 6776.25,
+        "costs_total": 65034.7025,
+        "net_total": -58258.4525,
+        "max_drawdown": -68431.0405
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 0.5, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.4595,
+        "expectancy": -117.2844,
+        "gross_total": 8667.75,
+        "costs_total": 65081.5632,
+        "net_total": -56413.8132,
+        "max_drawdown": -69468.1814
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.3, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.3389,
+        "expectancy": -164.1833,
+        "gross_total": -14170.0,
+        "costs_total": 64802.149,
+        "net_total": -78972.149,
+        "max_drawdown": -88917.9809
+      },
+      "{\"or_minutes\": 30, \"width_steps\": 4, \"target_frac\": 1.0, \"stop_frac\": 0.5, \"last_entry_minute\": 180, \"exit_minute\": 360}": {
+        "trades": 481,
+        "win_rate": 0.4033,
+        "expectancy": -143.006,
+        "gross_total": -3896.75,
+        "costs_total": 64889.1523,
+        "net_total": -68785.9023,
+        "max_drawdown": -82442.0468
+      }
+    }
+  },
+  "runtime_seconds": 186.2
+}
