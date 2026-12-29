@@ -847,7 +847,7 @@ class Desk:
                 "signal_day,session_day,stop_distance,score,rationale,created_at,updated_at) "
                 "VALUES (?,?,?,?,'BUY',?,?,?,?,?,?,?,?,?,?,?) "
                 # A repeat scan revives cancelled orders: after a switch-off, a halt or a change of settings. It
-                # brings waiting ones up to date, but never makes a trade larger than you approved.
+                # brings waiting ones up to date, but in approval mode never makes a trade larger than you approved.
                 "ON CONFLICT(idem_key) DO UPDATE SET "
                 # A real trade that was waiting for your approval when it was cancelled still needs it.
                 "status=CASE WHEN orders.status!='CANCELLED' THEN orders.status "

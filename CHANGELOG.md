@@ -10,7 +10,7 @@
 - Real trades that were waiting for your approval still need it after they are cancelled and planned again, for example after turning the desk off and on.
 - A waiting trade that your new limits refuse is cancelled with the reason, instead of staying open for approval with its old quantity.
 - A target between 0 and 1 saved by an older version is raised to 1 when it loads.
-- Quantities of waiting trades follow a change of limits, but never grow past what you approved.
+- Quantities of waiting trades follow a change of limits, but in approval mode they never grow past what you approved.
 - Real trades are sized to fit the server's limit for one order, instead of being refused.
 - Errors and confirmations of limits appear beside Save, in the page's own words.
 - A target must be 0 (none) or at least 1 time the planned loss.

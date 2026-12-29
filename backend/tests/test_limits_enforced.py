@@ -265,7 +265,11 @@ def test_approval_mode_returns_even_if_the_audit_ledger_is_broken(w, monkeypatch
     def broken(*a, **k):
         raise sqlite3.DatabaseError("broken")
     monkeypatch.setattr("app.stocks.engine.record_event", broken)
-    w.live.ask_first()
+    monkeypatch.setattr(main, "record_event", broken)
+    monkeypatch.setattr(api, "_live", w.live)
+    web = TestClient(main.app)
+    assert web.patch("/api/stocks/settings", json={"slippage_bps": 6}).status_code == 503  # the ledger really is broken
+    assert web.post("/api/stocks/live/ask-first").json() == {"mode": "SEMI"}
     assert w.live.settings.mode == "SEMI"
     assert {o["status"] for o in w.live.store.all("SELECT * FROM orders")} == {"PROPOSED"}
     assert any("audit" in a["message"] for a in w.live.store.all("SELECT * FROM alerts"))
