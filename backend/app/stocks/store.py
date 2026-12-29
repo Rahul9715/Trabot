@@ -71,6 +71,9 @@ class Store:
                 columns = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
                 if columns and "target" not in columns:  # made by an older version
                     c.execute(f"ALTER TABLE {table} ADD COLUMN target REAL")
+            if "asked" not in {r["name"] for r in c.execute("PRAGMA table_info(orders)")}:
+                # Whether a cancelled order was still waiting for your approval. Unknown (NULL) counts as yes.
+                c.execute("ALTER TABLE orders ADD COLUMN asked INTEGER")
 
     @contextmanager
     def _connection(self):
