@@ -16,10 +16,17 @@
 ## Unreleased: every limit checked, starting capital and full trade history on the Dashboard
 - Fixed: a waiting trade survived a change of strategy, a stock taken off your list, or turning a market off. It is now dropped, and the plan is made again with the new settings.
 - Fixed: a trade planned again after a change kept its old strategy, stop and price limit.
-- Fixed: switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined.
+- Fixed: on paper, switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined. With real money, waiting trades still need your approval, and automatic mode asks for confirmation first.
+- Fixed: a setting changed while the evening check was reading prices was ignored until the next evening. The check now starts again with the new settings.
+- Fixed: a page left open could undo limits changed somewhere else. Forms now send only what you edited and show the saved value everywhere else.
+- Going back to approval mode with real money no longer needs an authenticator code.
+- Quantities of waiting trades follow a change of limits, but never grow past what you approved.
+- Real trades are sized to fit the server's limit for one order, instead of being refused.
+- Errors and confirmations of limits appear beside Save, in the page's own words.
+- A target must be 0 (none) or at least 1 time the planned loss.
 - Fixed: Approve is refused, with the reason, when the market is off or its daily loss limit was reached. Before, it did nothing.
 - Fixed: a confirmed split left a Scanner trade's target at the old price.
-- The fall that halts everything can't be set above 30% of the capital of both markets.
+- The fall that halts everything can't be set above 30% of the capital: of both markets on paper, and of the markets on real money.
 - The Dashboard shows each tab's starting capital (₹50,000 for the Stocks tab: ₹25,000 for each market), its mode, and every closed trade since the start, with a download (`/api/history`).
 - `backend/tests/test_limits_enforced.py` checks each limit by the trades it allows.
 

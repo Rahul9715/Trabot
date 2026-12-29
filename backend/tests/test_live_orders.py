@@ -498,6 +498,7 @@ def test_no_buy_without_audit_funds_login_or_room_under_the_server_limits(w, mon
     assert "login" in w.alerts()
     w.relogin()
     w.live.max_order_inr = 1000
+    monkeypatch.setattr(LiveDesk, "_most_value", engine.Desk._most_value)  # sizing normally keeps to this limit already
     w.go("2027-01-05T09:21:45+05:30")
     assert w.upstox.sent == [] and "server's limit" in w.orders(symbol="AAA")[0]["note"]
 
@@ -701,10 +702,11 @@ def test_real_money_routes_need_the_authenticator(web, w):
     web.app.dependency_overrides[api.require_recent_mfa] = refuse
     for method, path in GUARDED:
         assert getattr(web, method)("/api/stocks" + path, json={}).status_code == 403, path
-    # Every /live route except the way back to paper is on the list above.
+    # Every /live route is on the list above, except the way back to paper and to approval mode.
     live = {(next(iter(r.methods)).lower(), r.path) for r in api.router.routes if "/live/" in r.path}
-    assert len(live) == len(GUARDED) + 1
+    assert len(live) == len(GUARDED) + 2
     assert web.post("/api/stocks/live/off").status_code == 200
+    assert web.post("/api/stocks/live/ask-first").status_code == 200
 
 
 def test_the_paper_split_route_cannot_change_a_real_position(web, w):

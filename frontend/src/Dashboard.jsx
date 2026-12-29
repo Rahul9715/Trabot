@@ -27,7 +27,7 @@ function stockDesk(d){
     pnl:d.total_pnl_inr,day:sum(markets.map(m=>rupees(m.day_pnl,m.code))),
     notes:markets.filter(m=>m.choice).map(m=>`Automatic choice for ${country(m.code)}: ${m.choice.order?.length?m.choice.order.map(x=>d.strategies[x]||x).join(', then '):'cash, no new trades'}.`),
     open:d.positions.map(p=>({key:p.market+p.symbol,symbol:p.symbol,desk:name(p.market),what:`Bought ${p.qty}`,cur:currency(p.market),entry:p.entry,last:p.mark,at:p.mark_at,
-      stop:p.stop,stopsOff:!!d.stops_off_until,target:p.target,pnl:(p.mark-p.entry)*p.qty-p.entry_charges,pnlCur:currency(p.market),
+      stop:p.stop,stopsOff:!!d.stops_off_until,target:p.target,pnl:p.net_now,pnlCur:currency(p.market),
       state:p.frozen?'Needs your answer':p.exit_reason?'Selling when the market is open':''})),
     waiting:d.orders.filter(o=>WAITING[o.status]).map(o=>({key:o.id,symbol:o.symbol,desk:name(o.market),why:o.rationale,cur:currency(o.market),price:o.limit_price,qty:o.qty,status:WAITING[o.status]})),
     closed:d.trades};
@@ -117,7 +117,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
         <div className="panel-title"><span>Trades waiting ({waiting.length})</span></div>
         {waiting.length===0?<p className="muted">None. Both desks look for trades after each market closes.</p>:
         <div className="table-wrap"><table><thead><tr><th>Name</th><th>Why</th><th>Quantity</th><th>Price</th><th>Status</th><th></th></tr></thead>
-        <tbody>{shownWaiting.map(t=><tr key={t.id}>{name(t)}<td className="why">{t.why}</td><td>{t.qty??'—'}</td><td>{money(t.price,t.cur)}</td><td>{t.status}</td>
+        <tbody>{shownWaiting.map(t=><tr key={t.id}>{name(t)}<td className="why">{t.why}</td><td>{t.qty==null?'—':t.status===WAITING.SENT?t.qty:`up to ${t.qty}`}</td><td>{money(t.price,t.cur)}</td><td>{t.status}</td>
           <td><button className="secondary" onClick={()=>setTab(t.tab)}>{t.status===WAITING.PROPOSED?'Review':'Manage'}</button></td></tr>)}</tbody></table></div>}
         {spare.length>0&&<p className="muted small">The Scanner tab has {spare.length} more setups. It takes the best ones that fit its limits.</p>}
       </section>
@@ -125,7 +125,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
       <History call={call} live={live} closed={list('closed').length}/>
     </>}
 
-    <StopLossPanel books={status.stop_losses} call={call} refresh={refresh} setError={setError} setNotice={setNotice}/>
+    <StopLossPanel books={status.stop_losses} call={call} refresh={refresh}/>
 
     <section className="panel">
       <div className="panel-title"><RadioTower/> NSE market feed <span className={'pill '+(status.feed?.state==='LIVE'?'green':'')}>{FEED[status.feed?.state]||'—'}</span>
