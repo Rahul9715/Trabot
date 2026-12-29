@@ -67,8 +67,10 @@ class Store:
         with self._connection() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(_SCHEMA + extra_schema)
-            if "target" not in {r["name"] for r in c.execute("PRAGMA table_info(positions)")}:  # made by an older version
-                c.execute("ALTER TABLE positions ADD COLUMN target REAL")
+            for table in ("positions", "chances"):
+                columns = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                if columns and "target" not in columns:  # made by an older version
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN target REAL")
 
     @contextmanager
     def _connection(self):
