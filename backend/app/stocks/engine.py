@@ -32,7 +32,8 @@ from .markets import MARKETS, CalendarError, Market, Session
 from .settings import DeskSettings
 from .sizing import size_position
 from .store import Store, utcnow
-from .strategies import STRATEGIES, Entry, find_entry, market_healthy, names_for, raise_stop, should_exit, sma, trailing_stop
+from .strategies import (STRATEGIES, TARGET_R, Entry, find_entry, market_healthy, names_for, raise_stop, should_exit, sma,
+                         trailing_stop)
 
 log = logging.getLogger("trabot.stocks")
 
@@ -457,15 +458,15 @@ class Desk:
         return self.store.get(f"lessons:{code}") or lessons.shipped().get(code, {}).get("lessons", {})
 
     @staticmethod
-    def _rules(code: str, strategy: str) -> chances.Rules:
+    def _rules(code: str, strategy: str, target_r: float = TARGET_R) -> chances.Rules:
         s = STRATEGIES[strategy]
         return chances.Rules(lambda bars, stop, high, opened: (*trailing_stop(bars, s, stop, high), should_exit(bars, s, opened)),
-                             lambda side, price, qty: order_charges(code, side, price, qty))
+                             lambda side, price, qty: order_charges(code, side, price, qty), target_r)
 
     def _follow(self, market: Market, done: Session, bars: dict) -> list[dict]:
         """Every unfinished potential trade, moved on to this session. Worked out before the transaction."""
         return [chances.follow(x, [b for b in bars.get(x["symbol"]) or [] if b.day <= done.day], done.day,
-                               self._rules(market.code, x["strategy"]))
+                               self._rules(market.code, x["strategy"], self.settings.target_r))
                 for x in self.store.all("SELECT * FROM chances WHERE source=? AND market=? AND status IN ('WAITING','OPEN') "
                                         "AND signal_day<?", self.source, market.code, done.day.isoformat())]
 

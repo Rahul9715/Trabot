@@ -9,7 +9,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Sequence
 
-from ..stocks.strategies import Bar, atr, rsi2, sma
+from ..stocks.strategies import Bar, atr, raise_stop, rsi2, sma
 from . import costs
 
 MAX_COST_TO_RISK = 0.25         # stocks: round-trip cost against the planned loss
@@ -131,10 +131,11 @@ def intraday_result(signal: dict, bars: Sequence[tuple]) -> tuple[float, float, 
     """(entry, exit, why it ended) from the day's one-minute bars, or why it was never entered.
 
     bars are (minutes after the open, open, high, low, close). When one minute touches both the stop and the target,
-    the stop counts. signal has direction, limit_price (the trigger) and stop_distance.
+    the stop counts. The stop then trails the best price for the next minutes. signal has direction, limit_price (the
+    trigger) and stop_distance.
     """
     side, trigger, stop = signal["direction"], signal["limit_price"], signal["stop_distance"]
-    entry = None
+    entry = level = best = None
     for minute, open_, high, low, close in bars:
         if entry is None:
             if minute < RANGE_MINUTES:
@@ -146,15 +147,16 @@ def intraday_result(signal: dict, bars: Sequence[tuple]) -> tuple[float, float, 
             price = open_ if side * (open_ - trigger) > 0 else trigger
             if side * (price - trigger) > 0.5 * stop:
                 return "Moved too far past its trigger before it could be entered"
-            entry = price * (1 + side * costs.SLIPPAGE)
+            entry = best = price * (1 + side * costs.SLIPPAGE)
+            level = entry - side * stop
             open_ = price
         elif minute >= SQUARE_OFF_MINUTE:
             return entry, open_, "Closed before the end of the day"
-        if side * ((low if side > 0 else high) - (entry - side * stop)) <= 0:
-            out = entry - side * stop
-            return entry, min(open_, out) if side > 0 else max(open_, out), "Stop hit"
+        if side * ((low if side > 0 else high) - level) <= 0:
+            return entry, min(open_, level) if side > 0 else max(open_, level), "Stop hit"
         if side * ((high if side > 0 else low) - (entry + side * INTRADAY_TARGET_R * stop)) >= 0:
             return entry, entry + side * INTRADAY_TARGET_R * stop, "Target reached"
+        level, best = raise_stop(level, best, high if side > 0 else low, side)
     return "Never reached its trigger" if entry is None else (entry, bars[-1][4], "Closed before the end of the day")
 
 

@@ -371,9 +371,7 @@ class Scanner:
     # ── what each setup would have made, traded or not ──────────────────────
     def _rules(self, style: str, rule: str) -> chances.Rules:
         def after_close(bars, stop, high, opened):
-            high = max(high, bars[-1].close)
-            if rule == rules.BREAKOUT:
-                stop = max(stop, high - rules.STOP_ATR * rules.atr(bars))
+            stop, high = raise_stop(stop, high, bars[-1].high)
             held = sum(b.day >= opened for b in bars[-30:])
             if style == MONTHLY:
                 return stop, high, "Next monthly review" if held >= rules.MOMENTUM_REVIEW else None
