@@ -577,7 +577,7 @@ class Desk:
         stop, high = trailing_stop(bars, strategy, p["stop"], p["high_close"])
         c.execute("UPDATE positions SET stop=?, high_close=?, last_close=?, exit_reason=COALESCE(exit_reason,?) "
                   "WHERE market=? AND symbol=?",
-                  (stop, high, last, should_exit(bars, strategy), market.code, p["symbol"]))
+                  (stop, high, last, should_exit(bars, strategy, market.local_date(datetime.fromisoformat(p["opened_at"]))), market.code, p["symbol"]))
 
     def _propose(self, c, market: Market, cfg, found: list, nxt: Session) -> dict:
         if not cfg.enabled or not self.enters(market.code):

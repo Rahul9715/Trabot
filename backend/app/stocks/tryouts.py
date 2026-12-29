@@ -41,11 +41,16 @@ class Tryout:
         p = self.s["held"].pop(symbol)
         fill = price * (1 - SLIPPAGE_BPS / 1e4)
         fee = order_charges(self.market, "SELL", fill, p["qty"])
-        self.s["realised"] += (fill - p["entry"]) * p["qty"] - fee - p["fee"]
-        self._month(month)["trades"] += 1
+        net = (fill - p["entry"]) * p["qty"] - fee - p["fee"]
+        self.s["realised"] += net
+        m = self._month(month)
+        m["trades"] += 1
+        m["wins"] += net > 0
+        m["won" if net > 0 else "lost"] += net / (p["entry"] * p["qty"])
 
     def _month(self, month: str) -> dict:
-        return self.s["months"].setdefault(month, {"return": 0.0, "trades": 0, "days": 0})
+        return self.s["months"].setdefault(month, {"return": 0.0, "trades": 0, "wins": 0, "won": 0.0, "lost": 0.0,
+                                                 "days": 0})
 
     def step(self, day: date, bars: Callable[[str], Sequence[Bar] | None], signals: Sequence[tuple[str, Entry]] | None) -> None:
         """Move on by one session. bars(symbol) ends on that day, or is None when there is no price.
@@ -91,7 +96,7 @@ class Tryout:
                 continue
             p["mark"], p["seen"] = b.close, day.isoformat()
             p["stop"], p["high"] = trailing_stop(today[s], self.strategy, p["stop"], p["high"])
-            p["leave"] = bool(should_exit(today[s], self.strategy))
+            p["leave"] = bool(should_exit(today[s], self.strategy, date.fromisoformat(p["opened"])))
         self.s["pending"] = [{"symbol": s, "limit": e.limit, "stop_distance": e.stop_distance}
                              for s, e in [x for x in signals or [] if x[0] not in held][:2 * SLOTS]]
         value = self.s["realised"] + sum((p["mark"] - p["entry"]) * p["qty"] - p["fee"] for p in held.values())

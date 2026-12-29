@@ -48,7 +48,8 @@ class Strategy:
     volume_multiple: float = 1.3
     # momentum
     lookback: int = 126
-    exit_days: int = 100
+    exit_days: int = 0      # leave after a close below the average of this many days
+    hold_days: int = 0      # leave after this many sessions
 
     @property
     def warmup(self) -> int:
@@ -57,7 +58,11 @@ class Strategy:
 
 STRATEGIES = {
     "BREAKOUT": Strategy("BREAKOUT", "Trend breakout (55-day high)"),
-    "MOMENTUM": Strategy("MOMENTUM", "Momentum leaders (6 months)"),
+    "MOMENTUM": Strategy("MOMENTUM", "Momentum leaders (6 months)", exit_days=100),
+    "STEADY": Strategy("STEADY", "Steady climbers (calmest uptrends)", stop_atr=4, trail_atr=5, exit_days=100),
+    "PULLBACK": Strategy("PULLBACK", "Dip in an uptrend (days)", hold_days=10),
+    "SQUEEZE": Strategy("SQUEEZE", "Quiet base breakout (20-day high)", exit_days=50),
+    "SURGE": Strategy("SURGE", "Big move on heavy volume", hold_days=40),
 }
 
 
@@ -71,6 +76,22 @@ def atr(bars: Sequence[Bar], n: int = 14) -> float:
         prev, b = bars[i - 1].close, bars[i]
         total += max(b.high - b.low, abs(b.high - prev), abs(b.low - prev))
     return total / n
+
+
+def rsi2(bars: Sequence[Bar]) -> float:
+    up = down = 0.0
+    recent = bars[-40:]
+    for a, b in zip(recent, recent[1:]):
+        change = b.close - a.close
+        up, down = (up + max(change, 0)) / 2, (down + max(-change, 0)) / 2
+    return 100 * up / (up + down) if up + down else 50.0
+
+
+def _daily_swing(bars: Sequence[Bar]) -> float:
+    """Standard deviation of the daily returns."""
+    rets = [bars[i].close / bars[i - 1].close - 1 for i in range(1, len(bars))]
+    mean = sum(rets) / len(rets)
+    return math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
 
 
 def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
@@ -92,20 +113,43 @@ def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
         score = (last.close - base) / vol
         why = (f"Closed at {last.close:.2f}, above the {s.base_days}-day high of {base:.2f}, on "
                f"{last.volume / avg_volume:.1f}x average volume, and above the {s.trend_days}-day average.")
-    elif s.name == "MOMENTUM":
+    elif s.name in ("MOMENTUM", "STEADY"):
         past, recent = bars[-s.lookback - 6].close, bars[-6].close
         gain = recent / past - 1
         if gain <= 0 or last.close <= sma(bars, 50):
             return None
-        window = bars[-s.lookback - 1:]
-        rets = [window[i].close / window[i - 1].close - 1 for i in range(1, len(window))]
-        mean = sum(rets) / len(rets)
-        sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
+        sd = _daily_swing(bars[-s.lookback - 1:])
         if sd <= 0:
             return None
-        score = gain / (sd * math.sqrt(s.lookback))
-        why = (f"Up {gain * 100:.0f}% over about six months, and above its 50-day and "
-               f"{s.trend_days}-day averages. Volatility-adjusted score {score:.2f}.")
+        why = f"Up {gain * 100:.0f}% over about six months, and above its 50-day and {s.trend_days}-day averages. "
+        if s.name == "MOMENTUM":
+            score = gain / (sd * math.sqrt(s.lookback))
+            why += f"Volatility-adjusted score {score:.2f}."
+        else:
+            if gain < 0.05:  # leaves out funds and stocks that barely move
+                return None
+            score = -100 * sd
+            why += f"A calm stock: it usually moves {sd * 100:.1f}% a day."
+    elif s.name == "PULLBACK":
+        strength = rsi2(bars)
+        if strength >= 10:
+            return None
+        score = (10 - strength) / 10
+        why = f"Sharp dip (2-day RSI {strength:.0f}) in a stock above its {s.trend_days}-day average."
+    elif s.name == "SQUEEZE":
+        base, calm = max(b.high for b in bars[-21:-1]), atr(bars[:-1]) / atr(bars[:-1], 100)
+        if last.close <= base or calm > 0.75:
+            return None
+        score = 1 - calm
+        why = (f"Closed at {last.close:.2f}, above its 20-day high of {base:.2f}, after a quiet spell with daily moves "
+               f"{(1 - calm) * 100:.0f}% smaller than usual.")
+    elif s.name == "SURGE":
+        move, usual = last.close / bars[-2].close - 1, sum(b.volume for b in bars[-21:-1]) / 20
+        if move < max(0.04, 2 * atr(bars[:-1]) / bars[-2].close) or usual <= 0 or last.volume < 3 * usual \
+                or last.close < last.low + 0.75 * (last.high - last.low):
+            return None
+        score = last.volume / usual
+        why = f"Up {move * 100:.0f}% in a day on {score:.1f}x its usual volume, closing near the day's high."
     else:
         raise ValueError(f"Unknown strategy {s.name}")
     return Entry(s.name, last.day, last.close, vol, s.stop_atr * vol,
@@ -120,10 +164,14 @@ def trailing_stop(bars: Sequence[Bar], s: Strategy, stop: float, high_close: flo
     return max(stop, high - s.trail_atr * atr(bars)), high
 
 
-def should_exit(bars: Sequence[Bar], s: Strategy) -> str | None:
-    """Rule-based exit at the next open, separate from the stop."""
-    if s.name == "MOMENTUM" and len(bars) >= s.exit_days and bars[-1].close < sma(bars, s.exit_days):
+def should_exit(bars: Sequence[Bar], s: Strategy, opened: date | None = None) -> str | None:
+    """Rule-based exit at the next open, separate from the stop. opened is the day the position was bought."""
+    if s.exit_days and len(bars) >= s.exit_days and bars[-1].close < sma(bars, s.exit_days):
         return f"Closed below its {s.exit_days}-day average"
+    if s.name == "PULLBACK" and bars[-1].close > sma(bars, 5):
+        return "Bounced above its 5-day average"
+    if s.hold_days and opened and sum(b.day >= opened for b in bars[-s.hold_days:]) >= s.hold_days:
+        return f"Held for {s.hold_days} sessions"
     return None
 
 

@@ -31,6 +31,25 @@ The choice and its reasons are written to the audit ledger and shown on the Stoc
 - The try-outs need "All liquid stocks" and the Scanner. With your own list they pause, the record goes out of date,
   and the choice becomes cash.
 
+## The six-strategy rule, fixed before testing
+
+This section was written and committed before the four new strategies were run on any prices.
+
+- **Strategies.** Momentum and Breakout, plus Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on
+  heavy volume. Each has one version with round-number settings. None of them will be adjusted after the test.
+- **Training sessions:** India up to October 2022, US up to February 2018.
+- **Validation sessions:** everything after that. No result from them is used to set anything. They are not fully fresh:
+  Momentum, Breakout and a similar dip rule were already judged on them.
+- **Earning a place.** The rule stays the same: 36 months, at least 33 on record, at least 20 closed trades, and a clear
+  lead over cash. With more strategies, one of them looks good by luck more often. So the lead needed goes up from 1.0 to
+  1.59 standard errors, which keeps the chance of a lucky pick the same as with two strategies.
+- **Choosing among those that qualify.** They are ranked by chance of closing in profit (share of closed trades that
+  made money after costs) and by risk (largest fall of the try-out). The best sum of the two ranks wins. A tie goes to
+  the larger lead over cash. If the winner has no trade that evening, the next one is used.
+- **Learned estimate for each trade.** A model is trained on the training sessions to predict a trade's chance of profit
+  and its result after costs. It gets a say only if, on the validation sessions, the tenth of trades it likes best made
+  money with a lead of at least 2 standard errors, and did better than the average trade.
+
 ## Test results
 
 After costs, with the desk's default money and limits (₹25,000 and 2 positions in India, $263 and 1 position in the
