@@ -166,3 +166,5 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .reasons td{vertical-align:middle}.reasons td:last-child{min-width:220px}.decisions ul{font-size:13px}.count-bar{display:flex;align-items:center;gap:8px;min-width:120px}.count-bar i{height:12px;min-width:2px;border-radius:0 4px 4px 0}
 .result-bar{display:grid;grid-template-columns:70px 70px auto;align-items:center}.result-bar .half{height:12px;display:flex}.result-bar .left{justify-content:flex-end;border-right:1px solid var(--muted)}
 .result-bar i{height:12px;min-width:2px}.result-bar .left i{background:var(--loss);border-radius:4px 0 0 4px}.result-bar .right i{background:var(--taken);border-radius:0 4px 4px 0}.result-bar span{padding-left:8px}
+
+.save-bar{display:grid;gap:10px;margin-top:16px}.save-bar .notice,.save-bar .error{margin:0}.config-field .small{color:var(--muted)}

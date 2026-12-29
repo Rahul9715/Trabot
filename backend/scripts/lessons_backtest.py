@@ -38,7 +38,7 @@ def follow_all(job: tuple) -> list[tuple[lessons.Seen, date | None]]:
             continue
         c = {"status": chances.WAITING, "seen": day.isoformat(), "mark": e.close, "limit_price": e.limit, "direction": 1,
              "stop_distance": e.stop_distance, "value": min(size, risk / e.stop_distance * e.close), "leave": None,
-             "risked": None, "closed": None, "entry": None, "stop": None, "high": None}
+             "risked": None, "closed": None, "entry": None, "stop": None, "target": None, "high": None}
         rules, last = Desk._rules(market, strategy), at
         while c["status"] in (chances.WAITING, chances.OPEN) and last + 1 < len(bars):
             last = min(len(bars) - 1, last + CHUNK)

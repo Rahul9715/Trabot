@@ -235,10 +235,10 @@ class OptionsRequest(StrictModel):
     expiry: str | None = None            # YYYY-MM-DD; default = nearest expiry >= 2 days out
     view: str = "auto"                   # auto | bullish | bearish | neutral | volatile
     lots: int = Field(default=1, ge=1, le=50)
-    max_risk: float | None = None        # ₹ per structure; default = the Scanner's options limit
+    max_risk: float | None = Field(default=None, gt=0)  # ₹ per structure; default = the Scanner's options limit
     min_oi: int = 1000
     max_spread_pct: float = 6.0
-    min_pop: float = 0.30
+    min_pop: float = Field(default=0.30, ge=0, le=1)
     lot_size: int | None = None
     chain: list[dict] | None = None      # optional manual chain (testing / offline)
     spot: float | None = None

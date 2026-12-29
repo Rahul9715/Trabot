@@ -5,12 +5,13 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from app import audit, history, main
 from app.scanner import api as scanner_api
 from app.stocks import api
 from app.stocks.engine import DeskError
 from app.stocks.settings import DeskSettings
 from app.scanner.settings import ScannerSettings
+from tests.test_live_orders import w  # noqa: F401
 from tests.test_stocks_desk import trend, world  # noqa: F401
 
 EVENING, MORNING = "2027-01-04T17:00:00+05:30", "2027-01-05T09:21:00+05:30"
@@ -209,3 +210,111 @@ def test_history_includes_scanner_trades():
         c.execute(f"INSERT INTO paper_trades ({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
     got = TestClient(main.app).get("/api/history").json()["trades"]
     assert [(t["trade"], t["result"], t["result_currency"]) for t in got] == [("Bought 25000 CE, sold 25200 CE, 65 units", 2500, "INR")]
+
+
+# ── found by the two reviews of pull request 28 ─────────────────────────────
+def test_automatic_mode_never_approves_real_trades_that_were_already_waiting(w):  # noqa: F811
+    w.live.go_live("IN")
+    w.go(EVENING)
+    waiting = w.live.store.all("SELECT * FROM orders WHERE status='PROPOSED'")
+    assert waiting
+    w.live.update_settings({"mode": "AUTO"})
+    assert not w.live.store.all("SELECT * FROM orders WHERE status='APPROVED'")
+    w.data["IN"].prices = {s: b[-1].close for s, b in w.data["IN"].bars.items()}
+    w.go(MORNING)
+    assert w.upstox.sent == []
+
+
+def test_settings_changed_during_a_scan_are_used(world):  # noqa: F811
+    six(world)
+    world.desk._rescan("IN")
+    world.desk.store.run("DELETE FROM orders")
+    real, data = world.data["IN"].daily_bars, world.data["IN"]
+
+    def slow(*a):
+        data.daily_bars = real
+        world.desk.update_settings({"IN": {"symbols": NAMES[:2]}})
+        return real(*a)
+    data.daily_bars = slow
+    world.go("2027-01-04T17:05:00+05:30")
+    assert not world.orders()
+    world.go("2027-01-04T17:06:00+05:30")
+    assert world.orders() and {o["symbol"] for o in world.orders()} <= set(NAMES[:2])
+
+
+def test_the_real_fall_limit_counts_only_real_markets(w):  # noqa: F811
+    w.paper.update_settings({"max_drawdown": 15_000})
+    w.live.go_live("IN")
+    assert w.live.settings.max_drawdown == 7_500
+    with pytest.raises(ValueError, match="real money"):
+        w.live.update_settings({"max_drawdown": 7_501})
+    w.live.go_live("US")
+    w.live.update_settings({"max_drawdown": 15_000})
+    w.live.go_paper("US")
+    assert w.live.settings.max_drawdown == 7_500
+
+
+def test_an_old_high_fall_limit_blocks_no_other_change(world):  # noqa: F811
+    world.desk.store.put("settings", {**world.desk.settings.model_dump(), "mode": "AUTO", "max_drawdown": 20_000})
+    assert world.desk.update_settings({"mode": "SEMI"}).mode == "SEMI"
+    with pytest.raises(ValueError):
+        world.desk.update_settings({"IN": {"capital": 20_000}})
+    assert world.desk.update_settings({"max_drawdown": 9_000}).max_drawdown == 9_000
+
+
+def test_waiting_quantities_follow_the_limits_but_never_grow_past_an_approval(world):  # noqa: F811
+    world.desk.switch(True)
+    world.go(EVENING)
+    before = {o["id"]: o["qty"] for o in world.orders(status="PROPOSED")}
+    first = next(iter(before))
+    world.desk.decide(first, True)
+    world.desk.update_settings({"max_cost_to_risk": 0.5, "IN": {"risk_per_trade": 250}})
+    world.go("2027-01-04T17:05:00+05:30")
+    lower = {o["id"]: o["qty"] for o in world.orders() if o["market"] == "IN"}
+    assert before.keys() == lower.keys() and all(lower[i] < before[i] for i in before)
+    world.desk.update_settings({"IN": {"risk_per_trade": 500}})
+    world.go("2027-01-04T17:06:00+05:30")
+    again = {o["id"]: (o["status"], o["qty"]) for o in world.orders()}
+    assert again[first] == ("APPROVED", lower[first])
+    assert all(v == ("PROPOSED", before[i]) for i, v in again.items() if i != first)
+
+
+def test_a_refused_change_is_not_recorded(world):  # noqa: F811
+    world.buy()
+    count = lambda: sum(e["event_type"] == "STOCKS_SETTINGS_CHANGED" for e in audit.list_events(500))
+    before = count()
+    with pytest.raises(DeskError):
+        world.desk.update_settings({"IN": {"capital": 1_000, "risk_per_trade": 40, "daily_loss_limit": 100}})
+    assert count() == before and world.desk.settings.IN.capital == 25_000
+
+
+def test_real_trades_are_sized_inside_the_servers_order_limit(w):  # noqa: F811
+    w.paper.update_settings({"max_cost_to_risk": 0.5, "IN": {"capital": 50_000, "risk_per_trade": 2500, "daily_loss_limit": 5000, "max_positions": 1}})
+    w.live.go_live("IN")
+    w.live.max_order_inr = 5_000
+    w.go(EVENING)
+    waiting = w.live.store.all("SELECT * FROM orders WHERE status='PROPOSED'")
+    assert waiting and all(0 < o["qty"] * o["limit_price"] <= 5_100 for o in waiting)
+
+
+@pytest.mark.parametrize("path, body, words", (
+    ("stocks", {"IN": {"risk_per_trade": 0}}, "India, Risk per trade must be more than 0"),
+    ("stocks", {"IN": {"capital": 5}}, "India, Capital must be at least 1,000"),
+    ("stocks", {"US": {"capital": None}}, "US, Capital must be a number"),
+    ("stocks", {"IN": {"max_positions": 1.5}}, "India, Max open trades must be a whole number"),
+    ("stocks", {"IN": {"risk_per_trade": 5000}}, "India: Risk per trade can't exceed 5%"),
+    ("stocks", {"target_r": 0.5}, "Target: use 0 for no target, or 1 and above"),
+    ("scanner", {"SWING_US": {"max_positions": 99}}, "Stocks held for days (US), Max open trades can't be more than 10"),
+    ("scanner", {"daily_loss_limit": 20_000}, "The daily loss limit can't be more than")))
+def test_a_refused_limit_is_explained_in_the_pages_own_words(path, body, words):
+    r = TestClient(main.app).patch(f"/api/{path}/settings", json=body)
+    assert r.status_code == 422 and r.json()["detail"].startswith(words), r.json()
+
+
+def test_quantities_in_the_history_are_exact():
+    assert [history._qty(n) for n in (1234567, 123.4567, 100, 0.25)] == ["1234567", "123.4567", "100", "0.25"]
+
+
+@pytest.mark.parametrize("bad", ({"lots": 0}, {"max_risk": -5}, {"min_pop": 5}))
+def test_the_options_tab_refuses_impossible_numbers(bad):
+    assert TestClient(main.app).post("/api/options/analyze", json={"underlying": "NIFTY", **bad}).status_code == 422

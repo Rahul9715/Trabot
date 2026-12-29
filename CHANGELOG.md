@@ -7,10 +7,17 @@
 ## Unreleased: every limit checked, starting capital and full trade history on the Dashboard
 - Fixed: a waiting trade survived a change of strategy, a stock taken off your list, or turning a market off. It is now dropped, and the plan is made again with the new settings.
 - Fixed: a trade planned again after a change kept its old strategy, stop and price limit.
-- Fixed: switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined.
+- Fixed: on paper, switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined. With real money, waiting trades still need your approval, and automatic mode asks for confirmation first.
+- Fixed: a setting changed while the evening check was reading prices was ignored until the next evening. The check now starts again with the new settings.
+- Fixed: a page left open could undo limits changed somewhere else. Forms now send only what you edited and show the saved value everywhere else.
+- Going back to approval mode with real money no longer needs an authenticator code.
+- Quantities of waiting trades follow a change of limits, but never grow past what you approved.
+- Real trades are sized to fit the server's limit for one order, instead of being refused.
+- Errors and confirmations of limits appear beside Save, in the page's own words.
+- A target must be 0 (none) or at least 1 time the planned loss.
 - Fixed: Approve is refused, with the reason, when the market is off or its daily loss limit was reached. Before, it did nothing.
 - Fixed: a confirmed split left a Scanner trade's target at the old price.
-- The fall that halts everything can't be set above 30% of the capital of both markets.
+- The fall that halts everything can't be set above 30% of the capital: of both markets on paper, and of the markets on real money.
 - The Dashboard shows each tab's starting capital (₹50,000 for the Stocks tab: ₹25,000 for each market), its mode, and every closed trade since the start, with a download (`/api/history`).
 - `backend/tests/test_limits_enforced.py` checks each limit by the trades it allows.
 
@@ -22,7 +29,7 @@
 ## Unreleased: skipped trades are logged, followed and learned from
 - A new **Decisions** tab charts how many potential trades Trabot found, took and skipped, why it skipped them, and what they would have made after costs.
 - After every close, Trabot tests a fixed list of changes to its own choices on those results. A change must pass twice, the second time only on later trades, and is dropped when later trades no longer agree. The tab lists each change.
-- On past prices, two changes passed: in India, Breakout skips stocks that move more than 4% a day, and in the US, Breakout skips stocks more than 40% above their 200-day average. Details are in `docs/SKIPPED_TRADES.md`.
+- On past prices no change passes twice with the new stops and targets, so Trabot starts without any. Six are marked as noticed and need a second pass on live trades. Details are in `docs/SKIPPED_TRADES.md`.
 
 ## Unreleased: the Dashboard shows the Stocks and Scanner trades
 - Removed the old intraday engine: its strategies, agent switch, autonomy, session approvals, suggested trades, runtime settings, backtest and sandbox orders, with their routes. It kept trades only in memory and couldn't turn a suggestion into a trade.

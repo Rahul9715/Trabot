@@ -11,10 +11,10 @@ and `backend/app/decisions.py`.
 
 ## What a skipped trade would have made
 Taken and skipped trades are followed the same way, so they can be compared: bought at the next open unless the
-price is above the limit, with the strategy's own stops and exits, and Upstox's charges.
+price is above the limit, with the strategy's own stops, target and exits, and Upstox's charges.
 
-- Daily prices are used, so a real trade in the same stock can end differently. When an intraday setup touches its
-  stop and its target within one minute, the stop counts.
+- Daily prices are used, so a real trade in the same stock can end differently. When a trade touches its
+  stop and its target on the same day, or an intraday setup within one minute, the stop counts.
 - Monthly scanner picks are followed for 21 sessions or until their stop.
 - Open trades count at their latest price. Losing trades end sooner, so finished ones alone would look too bad.
 - Skipped **option** trades have no result. There are no past option prices with both a bid and an ask.
@@ -44,17 +44,21 @@ Real money only uses changes that skip trades. The scanner's setups are followed
 The strategies' try-outs use the skipping changes too, so the monthly choice judges what Trabot would really trade.
 
 ## What past prices taught it
-The same rule, with the first pass on the prices the strategies were written on (India to October 2022, US to
-February 2018) and the second on the years after. It followed 75,669 trades in India and 85,896 in the US.
+**Nothing that it may use yet.** The same rule was run with the first pass on the prices the strategies were written on
+(India to October 2022, US to February 2018) and the second on the years after. It followed 74,532 trades in India and
+83,403 in the US, with the stops and targets of 29 December 2026.
 
-| Market | Change | Trades it skips, second test | The strategy's others | |
-|---|---|---|---|---|
-| India | Breakout: skip stocks that move more than 4% a day | lost 23 for every 100 at risk | made 6 | in use |
-| US | Breakout: skip stocks more than 40% above their 200-day average | lost 23 | lost 18 | in use |
-
-Two of 60 passed. Neither makes its strategy good enough to beat a deposit, so the choice is still cash.
-Trading in weak markets passed in neither market. In India the skipped weak-market trades lost money
-with every strategy but one, which broke even.
+- Two changes passed the first test in India and three in the US. None passed the second.
+- Three changes in each market passed only on the later years, so they are marked as noticed. They still need their
+  second pass, on trades the server finds from now on:
+  - India: Breakout and Big move, skip stocks that move more than 4% a day. Steady climbers, skip signals outside the
+    five best.
+  - US: Momentum, skip stocks more than 40% above their 200-day average. Quiet base breakout, the same, and skip stocks
+    that move more than 4% a day.
+- An earlier run, with the stops used before, had two changes in use: Breakout in India (stocks that move more than 4% a
+  day) and in the US (stocks far above their average). With the new stops and targets they no longer pass twice, so they
+  are not used. Results this sensitive to the exits were probably partly luck.
+- Every strategy still loses money on average, and trading in weak markets passed in neither market.
 
 The list, thresholds and pass mark were set before looking at these results. The prices had been used for other tests
 before, so treat the results as a starting point. The live results are the real check.
