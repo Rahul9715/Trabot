@@ -44,7 +44,7 @@
 - The emergency kill switch also halts the stock desk. Live orders remain HTTP 501.
 
 ## Unreleased: feed and intelligence look after themselves
-- The NSE price feed connects on start and reconnects by itself, using `UPSTOX_ANALYTICS_TOKEN`. Global intelligence refreshes by itself while the agent is on.
+- The NSE price feed connects on start and reconnects by itself, using `UPSTOX_ANALYTICS_TOKEN`. Global intelligence refreshes by itself while the agent is on. It refreshes every 15 minutes from one hour before each Indian or US session until its close, and about every 50 minutes otherwise or when OpenAI, which is paid, writes the brief.
 - While NSE is closed, the feed check says so instead of flickering. READY now needs the market to be open, so an old price sent on connecting no longer counts as live.
 - The Upstox SDK skipped certificate checks on the price stream. Trabot now turns them on.
 

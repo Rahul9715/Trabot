@@ -82,12 +82,23 @@ def test_intelligence_refreshes_only_while_the_agent_is_on(rig):
     rig.keep_intelligence()   # it did not succeed, so wait before trying again
     assert len(rig.refreshes) == 1
     state.intelligence_updated_at = OPEN.isoformat()
-    rig.now[0] = OPEN + timedelta(minutes=45)
+    rig.now[0] = OPEN + timedelta(minutes=14)
     rig.keep_intelligence()
     assert len(rig.refreshes) == 1
-    rig.now[0] = OPEN + timedelta(minutes=51)
+    rig.now[0] = OPEN + timedelta(minutes=16)
     rig.keep_intelligence()
     assert len(rig.refreshes) == 2
+
+
+@pytest.mark.parametrize("hour,minute,every", [
+    (2, 30, 3000), (3, 0, 900), (9, 0, 900), (11, 0, 3000), (13, 45, 900), (20, 0, 900), (22, 0, 3000)])   # UTC
+def test_intelligence_is_faster_around_trading_hours(monkeypatch, hour, minute, every):
+    at = datetime(2026, 12, 29, hour, minute, tzinfo=timezone.utc)
+    monkeypatch.setattr(keeper.llm, "provider", lambda: None)
+    assert keeper.refresh_seconds(at) == every
+    assert keeper.refresh_seconds(at + timedelta(days=4)) == 3000   # Saturday
+    monkeypatch.setattr(keeper.llm, "provider", lambda: "openai")
+    assert keeper.refresh_seconds(at) == 3000
 
 
 def test_the_keeper_never_starts_trading(rig):
