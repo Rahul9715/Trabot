@@ -117,7 +117,13 @@ class LiveDesk(Desk):
 
     def ask_first(self) -> None:
         """Back to approving each trade. This only makes things safer, so it needs no authenticator code."""
-        self.update_settings({"mode": "SEMI"})
+        with self.store.tx():
+            if self.settings.mode == "SEMI":
+                return
+            self.store.put("settings", {**self.settings.model_dump(), "mode": "SEMI"})
+            self._set_status("APPROVED", "PROPOSED", "Switched to approval mode")
+        # Afterwards, because a broken audit ledger must not keep automatic mode on.
+        self._event_or_alert("IN", "STOCKS_SETTINGS_CHANGED", {"changes": {"mode": "SEMI"}}, actor="user")
 
     def blockers(self) -> list[str]:
         """What still stops a switch to real money in any market, without asking Upstox."""
