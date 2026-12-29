@@ -137,8 +137,8 @@ def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
         score = (10 - strength) / 10
         why = f"Sharp dip (2-day RSI {strength:.0f}) in a stock above its {s.trend_days}-day average."
     elif s.name == "SQUEEZE":
-        base, calm = max(b.high for b in bars[-21:-1]), atr(bars[:-1]) / atr(bars[:-1], 100)
-        if last.close <= base or calm > 0.75:
+        base, usual = max(b.high for b in bars[-21:-1]), atr(bars[:-1], 100)
+        if last.close <= base or usual <= 0 or (calm := atr(bars[:-1]) / usual) > 0.75:
             return None
         score = 1 - calm
         why = (f"Closed at {last.close:.2f}, above its 20-day high of {base:.2f}, after a quiet spell with daily moves "

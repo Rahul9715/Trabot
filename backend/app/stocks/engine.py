@@ -413,9 +413,14 @@ class Desk:
     def _first_bar(done: Session):
         return done.day - timedelta(days=int(max(s.warmup for s in STRATEGIES.values()) * 1.6) + 20)
 
-    # ── automatic strategy choice: try-outs -> records -> one strategy or cash ──
+    # ── automatic strategy choice: try-outs -> records -> ranked strategies or cash ──
+    def _tried_state(self, code: str, name: str) -> dict | None:
+        """A try-out's saved state. One saved before wins and losses were kept starts again and catches up."""
+        saved = self.store.get(f"tryout:{code}:{name}")
+        return saved if saved and saved.get("version") == tryouts.VERSION else None
+
     def _tryout(self, code: str, name: str) -> tryouts.Tryout:
-        return tryouts.Tryout(code, name, self.store.get(f"tryout:{code}:{name}"))
+        return tryouts.Tryout(code, name, self._tried_state(code, name))
 
     def _tried(self, code: str) -> list[str]:
         """Stocks the try-outs still need prices for."""
@@ -473,12 +478,12 @@ class Desk:
         return sorted(found, key=lambda x: -x[1].score)
 
     def choice(self, code: str, month: str) -> dict:
-        """The strategy for new trades in a month. Decided once, from the months before it, and then kept."""
+        """The strategies for new trades in a month, best first. Decided once, from the months before it, and then kept."""
         saved = self.store.get(f"choice:{code}")
-        if saved and saved["month"] == month:
+        if saved and saved["month"] == month and {v["strategy"] for v in saved["verdicts"]} == set(STRATEGIES):
             return saved
         past = selector.shipped().get(code, {})
-        return selector.choose(code, {name: tryouts.record(code, past, name, self.store.get(f"tryout:{code}:{name}"))
+        return selector.choose(code, {name: tryouts.record(code, past, name, self._tried_state(code, name))
                                       for name in STRATEGIES}, month)
 
     def choice_view(self, code: str) -> dict:
@@ -487,11 +492,11 @@ class Desk:
         nxt = market.next_session(market.last_completed(self.clock()).day).day
         held = {}
         for name in STRATEGIES:
-            t = self.store.get(f"tryout:{code}:{name}") or {}
+            t = self._tried_state(code, name) or {}
             held[name] = {"open": len(t.get("held", {})), "day": t.get("day")}
         return {**self.choice(code, nxt.isoformat()[:7]), "tryouts": held}
 
-    def _choose(self, code: str, month: str) -> str | None:
+    def _choose(self, code: str, month: str) -> list[str]:
         new, saved = self.choice(code, month), self.store.get(f"choice:{code}")
         if new != saved:
             try:
@@ -500,9 +505,9 @@ class Desk:
                 log.exception("The strategy choice could not be written to the audit ledger")
                 self.store.alert(code, "audit", "The strategy choice was not written to the audit ledger, so no new "
                                                 "trades were proposed", "ERROR")
-                return None
+                return []
             self.store.put(f"choice:{code}", new)
-        return new["strategy"]
+        return new["order"]
 
     def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
         code, cfg = market.code, self.settings.market(market.code)
@@ -543,13 +548,17 @@ class Desk:
             self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
             if trying:
                 self._run_tryouts(market, done, bars, signals)
-            name = self._choose(code, nxt.day.isoformat()[:7]) if cfg.strategy == "AUTO" else cfg.strategy
-            found = [(s, e) for s, e in signals[name] if s not in held] if name else []
-            outcome = self._propose(c, market, cfg, found, nxt) if name else {
+            names = self._choose(code, nxt.day.isoformat()[:7]) if cfg.strategy == "AUTO" else [cfg.strategy]
+            # Best strategy first, so the next one is only used for places the best one leaves empty.
+            found = [(s, e) for n in names for s, e in signals[n] if s not in held]
+            outcome = self._propose(c, market, cfg, found, nxt) if names else {
                 "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}
+            plans = self._plans(market, cfg, {n: [x for x in v if x[0] not in held] for n, v in signals.items()},
+                                nxt.day.isoformat()[:7], names)
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
                 "checked": len(ready), "no_data": late[:20], "above_trend_pct": round(breadth * 100),
-                "healthy": healthy, "signals": len(found), "strategy": name, **outcome})))
+                "healthy": healthy, "signals": len(found), "strategy": names[0] if names else None, "plans": plans,
+                **outcome})))
 
     def _record_benchmark(self, c, code: str, watchlist: list) -> None:
         """Save each session's average watchlist return, so score.py can compare the desk with holding."""
@@ -579,12 +588,42 @@ class Desk:
                   "WHERE market=? AND symbol=?",
                   (stop, high, last, should_exit(bars, strategy, market.local_date(datetime.fromisoformat(p["opened_at"]))), market.code, p["symbol"]))
 
+    def _sized(self, market: Market, cfg, e, account: dict):
+        """Sized on total equity; settled cash is checked again when the order fills."""
+        desk = self.settings
+        return size_position(market, e.close, min(e.stop_distance, e.close * desk.max_stop_loss_pct / 100),
+                             cfg.risk_per_trade / self.fx_rate(market.code), account["equity"],
+                             account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
+
+    def _plans(self, market: Market, cfg, signals: dict, month: str, names: list[str]) -> list[dict]:
+        """Each strategy's best trade for the next session, side by side. Only the ones in `names` may be traded.
+
+        The chance of profit and the usual win and loss are what happened to the strategy's own past trades.
+        """
+        account, out = self.account(market.code), []
+        for v in self.choice(market.code, month)["verdicts"]:
+            plan = {"strategy": v["strategy"], "used": v["strategy"] in names, "symbol": None,
+                    **{k: v[k] for k in ("chance", "average_win", "average_loss", "fall", "trades", "good")}}
+            for symbol, e in signals.get(v["strategy"], [])[:20]:
+                size = self._sized(market, cfg, e, account)
+                if size.reason:
+                    continue
+                value = size.qty * e.close
+                known = v["chance"] is not None
+                typical = v["chance"] * (v["average_win"] or 0) + (1 - v["chance"]) * (v["average_loss"] or 0) if known else None
+                plan.update(symbol=symbol, price=e.close, buy_below=round(e.limit, 2), qty=size.qty, value=round(value, 2),
+                            stop=round(e.close - size.risk / size.qty, 2), risk=round(size.risk + size.cost, 2),
+                            cost=round(size.cost, 2), expected=round(value * typical, 2) if known else None,
+                            why=e.rationale)
+                break
+            out.append(plan)
+        return out
+
     def _propose(self, c, market: Market, cfg, found: list, nxt: Session) -> dict:
         if not cfg.enabled or not self.enters(market.code):
             return {"proposed": 0, "note": "Desk or market is off, so no trades were proposed"}
         if self.clock() >= nxt.open + ENTRY_WINDOW:
             return {"proposed": 0, "note": "Entry window had already passed"}
-        rate = self.fx_rate(market.code)
         staying = self.store.one("SELECT COUNT(*) n FROM positions WHERE market=? AND exit_reason IS NULL",
                                  market.code)["n"]
         if staying >= cfg.max_positions:
@@ -593,9 +632,7 @@ class Desk:
         for symbol, e in found:
             if proposed >= 2 * cfg.max_positions:
                 break
-            # Sized on total equity here; settled cash is checked again when the order fills.
-            size = size_position(market, e.close, min(e.stop_distance, e.close * desk.max_stop_loss_pct / 100),
-                                 cfg.risk_per_trade / rate, account["equity"], account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
+            size = self._sized(market, cfg, e, account)
             if size.reason:
                 refused[symbol] = size.reason
                 continue
@@ -620,7 +657,7 @@ class Desk:
         now = self.clock()
         in_window = session.open + ENTRY_DELAY <= now < session.open + ENTRY_WINDOW
         orders = self.store.all("SELECT * FROM orders WHERE market=? AND status='APPROVED' AND session_day=? "
-                                "ORDER BY score DESC", code, day) if in_window else []
+                                "ORDER BY rowid", code, day) if in_window else []
         quotes = {}
         if held or orders:
             quotes = self.data[code].quotes({x["symbol"] for x in [*held, *orders]})

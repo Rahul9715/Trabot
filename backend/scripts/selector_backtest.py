@@ -29,7 +29,7 @@ from app.stocks import selector, tryouts
 from app.stocks.backtest import clean
 from app.stocks.costs import order_charges
 from app.stocks.markets import MARKETS
-from app.stocks.selector import MONTHS
+from app.stocks.selector import MONTHS, Month
 from app.stocks.sizing import size_position
 from app.stocks.strategies import STRATEGIES, Bar, Entry, find_entry, should_exit, trailing_stop
 from scripts.scanner_backtest import STARTS, is_fund
@@ -94,6 +94,7 @@ class Past:
                     breadth[day][0] += above
                     breadth[day][1] += 1
         self.healthy = {d: up >= 0.5 * n for d, (up, n) in breadth.items()}
+        self.breadth = {d: up / n for d, (up, n) in breadth.items()}
         self.days = sorted(d for d, (_, n) in breadth.items() if n >= 20)
         for v in self.found.values():
             v.sort(key=lambda x: -x[1].score)
@@ -118,7 +119,7 @@ class Past:
         return t.s
 
     def desk(self, choice) -> tuple[list[tuple[date, float]], list[tuple[date, float]]]:
-        """The desk with its default money and limits. choice(month) names the strategy for new trades, or None."""
+        """The desk with its default money and limits. choice(month) lists the strategies for new trades, best first."""
         capital, risk, slots = DESK[self.market]
         cash, unsettled, held, pending, curve, trades = capital, 0.0, {}, [], [], []
 
@@ -161,12 +162,13 @@ class Past:
                     continue
                 p["mark"], p["seen"] = b.close, day
                 p["stop"], p["high"] = trailing_stop(now[s], p["rules"], p["stop"], p["high"])
-                p["leave"] = bool(should_exit(now[s], p["rules"]))
+                p["leave"] = bool(should_exit(now[s], p["rules"], p["opened"]))
             curve.append((day, cash + unsettled + sum(p["qty"] * p["mark"] for p in held.values())))
             following = self.days[n + 1] if n + 1 < len(self.days) else day
-            strategy, pending = choice(following.isoformat()[:7]), []
-            if strategy and (len(held) < slots or any(p["leave"] for p in held.values())):
-                pending = [(strategy, s, e) for s, e in self.signals(day, strategy) if s not in held][:2 * slots]
+            pending = []
+            if len(held) < slots or any(p["leave"] for p in held.values()):
+                pending = [(n, s, e) for n in choice(following.isoformat()[:7]) for s, e in self.signals(day, n)
+                           if s not in held][:2 * slots]
         return curve, trades
 
 
@@ -193,7 +195,7 @@ def main() -> None:
     a = ap.parse_args()
     past = Past(a.market, a.folder)
     states = {name: past.tryout(name) for name in STRATEGIES}
-    records = {name: {m: (x["return"], x["trades"]) for m, x in s["months"].items()} for name, s in states.items()}
+    records = {name: {m: Month(*(x[k] for k in ("return", "trades", "wins", "won", "lost"))) for m, x in s["months"].items()} for name, s in states.items()}
     months = sorted({d.isoformat()[:7] for d in past.days})
     first = date(past.days[0].year + MONTHS // 12 + 1, 1, 1)  # once a full record exists
     spans = [(first, STARTS[a.market]), (STARTS[a.market], date.max)]
@@ -202,26 +204,27 @@ def main() -> None:
         size = tryouts.SIZE[a.market][0] * tryouts.SLOTS
         for low, high in spans:
             part = [r for m, r in records[name].items() if low.isoformat()[:7] <= m < high.isoformat()[:7]]
-            print(f"  try-out {name}: {sum(r for r, _ in part):+.0%} of {size:,.0f}, {sum(n for _, n in part)} trades", end=" |")
+            print(f"  try-out {name}: {sum(m.result for m in part):+.0%} of {size:,.0f}, "
+                  f"{sum(m.trades for m in part)} trades, {sum(m.wins for m in part) / max(1, sum(m.trades for m in part)):.0%} won", end=" |")
         print()
     for name in STRATEGIES:
-        show(f"always {name}", *past.desk(lambda m, name=name: name), spans)
+        show(f"always {name}", *past.desk(lambda m, name=name: [name]), spans)
 
     default = selector.MIN_T, selector.MONTHS
     for t, n in (default, (0.0, 36), (0.5, 36), (1.65, 36), (1.0, 12), (1.0, 24), (1.0, 60)):
         selector.MIN_T, selector.MONTHS = t, n
-        picks = {m: selector.choose(a.market, records, m)["strategy"] for m in months}
+        picks = {m: selector.choose(a.market, records, m)["order"] for m in months}
         later = [picks[m] for m in months if m >= STARTS[a.market].isoformat()[:7]]
         flips = sum(x != y for x, y in zip(later, later[1:]))
-        show(f"automatic, {n} months, t >= {t}", *past.desk(picks.get), spans,
-             f" | {dict(Counter(str(p or 'cash') for p in later))}, {flips} changes")
+        show(f"automatic, {n} months, t >= {t}", *past.desk(lambda m: picks.get(m, [])), spans,
+             f" | {dict(Counter(', '.join(p) or 'cash' for p in later))}, {flips} changes")
     selector.MIN_T, selector.MONTHS = default
 
     ends = defaultdict(list)
     for seed in range(RANDOM_RUNS):
         rng = random.Random(seed)
-        picks = {m: rng.choice([None, *STRATEGIES]) for m in months}
-        curve, _ = past.desk(picks.get)
+        picks = {m: rng.choice([[], *([s] for s in STRATEGIES)]) for m in months}
+        curve, _ = past.desk(lambda m: picks.get(m, []))
         for k, (low, high) in enumerate(spans):
             part = [v for d, v in curve if low <= d < high]
             ends[k].append(part[-1] / part[0] - 1)
@@ -235,7 +238,7 @@ def main() -> None:
         path = Path(selector.__file__).with_name("tryout_record.json")
         saved = json.loads(path.read_text()) if path.exists() else {}
         saved[a.market] = {"through": past.days[-1].isoformat(), "strategies": {
-            name: {m: [round(r, 5), n] for m, (r, n) in rec.items() if m >= months[-61]} for name, rec in records.items()}}
+            name: {m: [round(x, 5) for x in r] for m, r in rec.items() if m >= months[-61]} for name, rec in records.items()}}
         text = json.dumps(saved, separators=(",", ":"))
         path.write_text(text.replace('"strategies":{', '"strategies":{\n').replace("}," + '"', '},\n"') + "\n")
 

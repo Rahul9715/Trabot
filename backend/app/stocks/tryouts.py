@@ -14,6 +14,7 @@ from typing import Callable, Mapping, Sequence
 
 from .costs import order_charges
 from .markets import MARKETS, Market
+from .selector import Month
 from .sizing import size_position
 from .strategies import STRATEGIES, Bar, Entry, should_exit, trailing_stop
 
@@ -23,6 +24,7 @@ SLIPPAGE_BPS = 5.0
 MAX_COST_TO_RISK = 0.25
 GONE_DAYS = 20      # calendar days without a price before a stock counts as delisted
 MISSED_DAYS = 4     # a month with more unfollowed sessions than this is left out of the record
+VERSION = 2         # of the saved state
 ADJUSTED = 0.02     # yesterday's close changed by this much in the data: a split or bonus
 
 
@@ -31,7 +33,7 @@ class Tryout:
 
     def __init__(self, market: str, strategy: str, state: dict | None = None):
         self.market, self.strategy = market, STRATEGIES[strategy]
-        self.s = state or {"day": None, "held": {}, "pending": [], "realised": 0.0, "value": 0.0, "months": {}}
+        self.s = state or {"version": VERSION, "day": None, "held": {}, "pending": [], "realised": 0.0, "value": 0.0, "months": {}}
 
     @property
     def symbols(self) -> list[str]:
@@ -105,18 +107,18 @@ class Tryout:
         self.s["value"], self.s["day"] = value, day.isoformat()
 
 
-def record(market: str, shipped: Mapping, strategy: str, state: dict | None) -> dict[str, tuple[float, int]]:
-    """{month: (return, trades closed)}: the shipped record from past prices, then this server's own months.
+def record(market: str, shipped: Mapping, strategy: str, state: dict | None) -> dict[str, Month]:
+    """The months on record: the shipped record from past prices, then this server's own months.
 
     A month that wasn't followed almost every day is left out. Its result would be missing trades.
     """
     through = shipped.get("through", "")
-    out = {m: (r, int(n)) for m, (r, n) in shipped.get("strategies", {}).get(strategy, {}).items()}
+    out = {m: Month(*x) for m, x in shipped.get("strategies", {}).get(strategy, {}).items()}
     own = (state or {}).get("months") or {}
     for month in sorted({*own, through[:7]} - {""}):
-        x = own.get(month, {"return": 0.0, "trades": 0, "days": 0})
-        r, n = out.get(month, (0.0, 0))  # the month in which the shipped record ends is in both
-        out[month] = (r + x["return"], n + x["trades"])
+        x = own.get(month, {"days": 0})
+        mine = Month(*(x.get(k, 0) for k in ("return", "trades", "wins", "won", "lost")))
+        out[month] = Month(*map(sum, zip(out.get(month, Month(0.0)), mine)))  # the shipped record's last month is in both
         if sessions_after(MARKETS[market], month, through) - x["days"] > MISSED_DAYS:
             del out[month]
     return out
