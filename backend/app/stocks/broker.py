@@ -6,7 +6,8 @@ Every call ends in one of three ways, and callers must treat them differently:
   BrokerUnknown     No clear answer. The order may exist, so it must be looked up and never resent.
 
 Docs (read 2026-12-28): https://upstox.com/developer/api-documentation/v3/place-order/ (India) and
-https://upstox.com/developer/api-documentation/us-stocks/place-order (US).
+https://upstox.com/developer/api-documentation/us-stocks/place-order (US). Orders that Upstox holds (read 2026-12-29):
+https://upstox.com/developer/api-documentation/place-gtt-order/
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import json
 import os
 import threading
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -114,9 +115,38 @@ class OrderState:
                                "cancelled_partially", "failed", "failed_partially", "expired"}       # US
 
 
+@dataclass(frozen=True)
+class Leg:
+    strategy: str          # ENTRY, STOPLOSS or TARGET
+    status: str
+    side: str
+    price: float           # the trigger
+    order_id: str | None   # set once the leg has become an order
+    message: str = ""
+
+    @property
+    def alive(self) -> bool:
+        # Any status that isn't listed counts as alive, so an order is never forgotten by mistake.
+        return self.status not in {"cancelled", "expired", "failed", "completed"}
+
+
+@dataclass(frozen=True)
+class Gtt:
+    """An order that Upstox holds until its price is reached. Works without a login or Trabot."""
+    id: str
+    key: str
+    qty: float
+    legs: tuple[Leg, ...]
+
+    @property
+    def entry(self) -> Leg | None:
+        return next((x for x in self.legs if x.strategy == "ENTRY"), None)
+
+
 class UpstoxBroker:
     API = "https://api.upstox.com/v2"
     ORDERS = "https://api-hft.upstox.com/v3"
+    GTT = "https://api.upstox.com/v3/order/gtt"
 
     def __init__(self, session: BrokerSession, transport: httpx.BaseTransport | None = None):
         self.session = session
@@ -210,6 +240,64 @@ class UpstoxBroker:
         return OrderState(str(row.get("order_id")), str(row.get("status") or "").lower(),
                           float(row.get("filled_quantity") or 0), float(row.get("average_price") or 0),
                           str(row.get("status_message") or row.get("status_message_raw") or "")[:300])
+
+    # ── orders that Upstox holds, India only ─────────────────────────────────
+    def place_gtt(self, key: str, side: str, qty: float, rules: list[dict]) -> str:
+        """One order with up to three legs. The entry is on the given side, the stop and target on the other."""
+        return self._gtt_id(self._data("POST", f"{self.GTT}/place", json={
+            "type": "MULTIPLE" if len(rules) > 1 else "SINGLE", "quantity": int(qty), "product": "D", "rules": rules,
+            "instrument_token": key, "transaction_type": side}))
+
+    def modify_gtt(self, gtt_id: str, qty: float, rules: list[dict]) -> None:
+        self._gtt_id(self._data("PUT", f"{self.GTT}/modify", json={
+            "type": "MULTIPLE" if len(rules) > 1 else "SINGLE", "quantity": int(qty), "rules": rules, "gtt_order_id": gtt_id}))
+
+    @staticmethod
+    def _gtt_id(data) -> str:
+        ids = (data or {}).get("gtt_order_ids") or []
+        if len(ids) != 1:
+            raise BrokerUnknown("Upstox accepted the request but returned no order number")
+        return str(ids[0])
+
+    def cancel_gtt(self, gtt_id: str) -> None:
+        self._call("DELETE", f"{self.GTT}/cancel", json={"gtt_order_id": gtt_id})
+
+    def gtts(self, gtt_id: str | None = None) -> list[Gtt]:
+        """The orders Upstox still holds. Finished ones are left out."""
+        rows = self._data("GET", self.GTT, params={"gtt_order_id": gtt_id} if gtt_id else None)
+        if not isinstance(rows, list):
+            raise BrokerUnknown("Upstox didn't return a list of the orders it holds")
+        try:
+            return [Gtt(str(r["gtt_order_id"]), r["instrument_token"], float(r["quantity"]), tuple(
+                Leg(x["strategy"], str(x["status"]).lower(), x["transaction_type"], float(x["trigger_price"]),
+                    str(x["order_id"]) if x.get("order_id") else None, str(x.get("message") or "")[:300])
+                for x in r["rules"])) for r in rows]
+        except (KeyError, TypeError, ValueError) as e:
+            raise BrokerUnknown("Upstox returned a held order that Trabot can't read") from e
+
+    def gtt(self, gtt_id: str) -> Gtt | None:
+        return next((x for x in self.gtts(gtt_id) if x.id == gtt_id), None)
+
+    def sold(self, key: str, since: date, today: date, ignore: set[str]) -> tuple[float, float]:
+        """(quantity, average price) of a stock's sales, leaving out orders that Trabot sent.
+
+        Today's order book comes first. It is empty the next day, so earlier sales come from the trade history.
+        """
+        rows = self._data("GET", f"{self.API}/order/retrieve-all")
+        if not isinstance(rows, list):
+            raise BrokerUnknown("Upstox didn't return an order book")
+        found = [(float(r.get("filled_quantity") or 0), float(r.get("average_price") or 0)) for r in rows
+                 if r.get("instrument_token") == key and r.get("transaction_type") == "SELL" and str(r.get("order_id")) not in ignore]
+        found = [x for x in found if x[0] > 0]
+        if not found and since < today:
+            rows = self._data("GET", f"{self.API}/charges/historical-trades", params={
+                "segment": "EQ", "start_date": since.isoformat(), "end_date": today.isoformat(), "page_number": 1, "page_size": 1000})
+            if not isinstance(rows, list):
+                raise BrokerUnknown("Upstox didn't return a trade history")
+            found = [(float(r["quantity"]), float(r["price"])) for r in rows
+                     if r.get("instrument_token") == key and r.get("transaction_type") == "SELL"]
+        qty = sum(q for q, _ in found)
+        return qty, sum(q * p for q, p in found) / qty if qty else 0.0
 
     # ── account ─────────────────────────────────────────────────────────────
     def shares(self, market: str, key: str) -> float:

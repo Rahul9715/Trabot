@@ -5,6 +5,7 @@ It keeps its own database, so paper and real trades never mix. How an order is k
   2. It is sent once. If the answer is lost, the order is looked up by its tag, never resent.
   3. It becomes a position only from the quantity and price that Upstox reports as filled.
   4. If its outcome can't be established, the desk halts and asks the user.
+Indian purchases carry their stop and target with them, held by Upstox. guards.py looks after those.
 """
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ from .broker import BrokerRejected, BrokerUnknown, LoginNeeded, OrderState, Upst
 from .costs import order_charges
 from .data import DataError, Quote
 from .engine import Desk, DeskError
+from . import guards
+from .guards import GUARD_WAIT, Guards
 from .markets import MARKETS, Market
 from .store import Store, utcnow
 
@@ -32,7 +35,7 @@ CREATE TABLE IF NOT EXISTS broker_orders (
   message TEXT NOT NULL DEFAULT '', session_day TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_order ON broker_orders (market, symbol)
   WHERE status IN ('SENDING','WORKING');
-"""
+""" + guards.SCHEMA
 OPEN = "status IN ('SENDING','WORKING')"
 
 ORDER_LIFE = timedelta(seconds=90)     # cancel what hasn't filled by then
@@ -51,7 +54,9 @@ class LiveDesk(Desk):
                  max_order_inr: float, max_buys_per_day: int, **kwargs):
         self.paper, self.broker, self.allowed = paper, broker, allowed
         self.max_order_inr, self.max_buys_per_day = max_order_inr, max_buys_per_day
+        self.guards = Guards(self)  # first, because a failed start-up check halts the desk
         super().__init__(store, paper.data, paper.fx, **kwargs)
+        self._past_stop: dict[str, datetime] = {}  # when a price first passed a stop or target that Upstox holds
         paper.traded_elsewhere = self.live_in
         self.liquid = paper.liquid
 
@@ -157,6 +162,9 @@ class LiveDesk(Desk):
         for row in self.store.all("SELECT * FROM broker_orders WHERE side='BUY' AND status='WORKING' "
                                   "AND market=COALESCE(?,market)", code):
             self._try_cancel(row)
+        for g in self.store.all("SELECT g.* FROM guards g JOIN broker_orders b ON b.id=g.id WHERE b.status='SENDING' "
+                                "AND g.gtt_id IS NOT NULL AND g.status!='DONE' AND b.market=COALESCE(?,b.market)", code):
+            self.guards.cancel_entry(g)
 
     def _try_cancel(self, row: dict) -> None:
         try:
@@ -179,15 +187,16 @@ class LiveDesk(Desk):
                     self.store.clear(code, alert)
                 return
             if not self.allowed:
-                self.store.alert(code, "gate", "Real orders are turned off on the server, so stops on real "
-                                               "positions aren't running", "ERROR")
+                self.store.alert(code, "gate", "Real orders are turned off on the server, so Trabot's stops on real "
+                                               "positions aren't running." + self._still_held(code), "ERROR")
                 return
             self.store.clear(code, "gate")
             if self.broker.session.expires:
                 self.store.clear(code, "login")
             else:
                 self.store.alert(code, "login", "Log in to Upstox. Until then "
-                                 + ("stops on your real positions can't sell" if busy else "no real trades can be placed"),
+                                 + ("Trabot can't sell your real positions." + self._still_held(code)
+                                    if busy else "no real trades can be placed"),
                                  "ERROR" if busy else "WARN")
             try:
                 failed = [str(e) for row in self.open_orders(code) if (e := self._check_order(row))]
@@ -197,9 +206,50 @@ class LiveDesk(Desk):
                     self.store.clear(code, "broker")
             except Exception as e:
                 self._fail(code, "broker", e)
+            try:
+                self.guards.check(code)
+            except Exception as e:
+                self._fail(code, "guards", e)
+            else:
+                self.store.clear(code, "guards")
             self.store.run("DELETE FROM alerts WHERE market=? AND code LIKE 'buy:%' AND updated_at<?",
                            code, (self.clock() - timedelta(days=1)).isoformat())
             super().cycle(code)
+
+    def at_broker(self, p: dict) -> dict | None:
+        return self.guards.held(p["market"], p["symbol"])
+
+    def _still_held(self, code: str) -> str:
+        names = [g["symbol"] for g in self.guards.working(code) if g["gtt_id"]]
+        return f" Upstox still holds the stop for {', '.join(names)}." if names else ""
+
+    def _find_entry(self, row: dict, g: dict, overnight: bool, age: timedelta) -> OrderState | None:
+        """The purchase inside an order that Upstox holds. None while there is nothing to follow yet."""
+        if not g["gtt_id"]:
+            found = self.guards.match(g)
+            if len(found) == 1:
+                self.guards._set(g, gtt_id=found[0].id, status="ACTIVE")
+            elif found or overnight:
+                self._stuck(row)
+                return None
+            elif age > LOOKUP_WAIT:
+                # Its order may exist even if the held order isn't listed any more.
+                if self.broker.find(row["market"], row["instrument_key"], "BUY", row["qty"], row["id"])[1]:
+                    self._stuck(row)
+                else:
+                    self._not_placed(row, "The order never reached Upstox")
+                return None
+            else:
+                return None
+        gtt = self.broker.gtt(g["gtt_id"])
+        entry = gtt and gtt.entry
+        if entry and entry.order_id:
+            return self.broker.order(row["market"], entry.order_id)
+        if entry and not entry.alive and entry.status != "completed":
+            self._not_placed(row, entry.message or f"Upstox: order {entry.status}")
+        elif overnight or age > LOOKUP_WAIT:
+            self._stuck(row)
+        return None
 
     def _check_order(self, row: dict) -> Exception | None:
         """Bring one open order up to date. Returns the problem if Upstox can't say."""
@@ -208,8 +258,14 @@ class LiveDesk(Desk):
         age = self.clock() - datetime.fromisoformat(row["created_at"])
         try:
             if row["status"] == "SENDING":
-                state, lookalikes = self.broker.find(row["market"], row["instrument_key"], row["side"],
-                                                     row["qty"], row["id"])
+                g = self.store.one("SELECT * FROM guards WHERE id=?", row["id"])
+                if g:
+                    state, lookalikes = self._find_entry(row, g, overnight, age), []
+                    if state is None:
+                        return None
+                else:
+                    state, lookalikes = self.broker.find(row["market"], row["instrument_key"], row["side"],
+                                                         row["qty"], row["id"])
                 if state is None:
                     if overnight or lookalikes:
                         self._stuck(row)
@@ -297,6 +353,8 @@ class LiveDesk(Desk):
                 return
             c.execute("UPDATE orders SET status='REJECTED', note=?, updated_at=? WHERE id=? AND status='SENT'",
                       (message, utcnow(), row["order_id"]))
+            # Nothing was sent if Upstox gave it no number. Otherwise the watcher makes sure its exits are gone.
+            c.execute("UPDATE guards SET status='DONE', note='Not bought' WHERE id=? AND gtt_id IS NULL", (row["id"],))
         self.store.clear(row["market"], f"stuck:{row['id']}")
         if row["side"] == "SELL":
             self.store.alert(row["market"], f"sell:{row['symbol']}",
@@ -328,9 +386,25 @@ class LiveDesk(Desk):
                 "record that sale at the top of the Stocks tab.")
 
     def _manage(self, market: Market, p: dict, q: Quote | None) -> None:
-        if any(o["symbol"] == p["symbol"] for o in self.open_orders(market.code)):
+        code, symbol = market.code, p["symbol"]
+        if any(o["symbol"] == symbol for o in self.open_orders(code)):
             return  # an order for this stock is already at Upstox
         super()._manage(market, p, q)
+        now = self.store.one("SELECT * FROM positions WHERE market=? AND symbol=?", code, symbol)
+        if code != "IN" or not now or self._stale(q) or now["frozen"] or self.open_orders(code):
+            return
+        if q.price > self.stop_price(now) and not (now["target"] and q.price >= now["target"]):
+            self._past_stop.pop(symbol, None)
+        try:
+            if g := self.guards.get(code, symbol):
+                self.guards.follow_price(g, now, q.price)
+            elif not self._near_close(market):
+                self.guards.protect(market, now, q.price)
+        except LoginNeeded:
+            pass  # the login alert says so
+        except DataError as e:  # Upstox keeps the stop it has, and Trabot's own keeps running
+            log.warning("The %s stop at Upstox was not updated: %s", symbol, e)
+            self.store.alert(code, f"guard:{symbol}", f"The {symbol} stop at Upstox wasn't updated: {e}", "WARN")
 
     def _enter(self, market: Market, o: dict, q: Quote | None, day: str) -> None:
         if self.open_orders(market.code):  # one at a time, so cash and position limits always hold
@@ -353,6 +427,8 @@ class LiveDesk(Desk):
             return self._reject(o, f"Above the server's limit of ₹{self.max_order_inr:,.0f} for one real order")
         for p in self.store.all("SELECT * FROM positions WHERE market=?", code):
             problem = self._missing_shares(market, p)
+            if problem and self.guards.get(code, p["symbol"]):  # Upstox may have sold it just now
+                return self._wait(o, f"Waiting: checking whether Upstox sold {p['symbol']}")
             if problem:
                 self.store.alert(code, f"shares:{p['symbol']}", problem, "ERROR")
                 return self.halt(f"{p['symbol']} share count doesn't match Upstox")
@@ -360,11 +436,17 @@ class LiveDesk(Desk):
         if funds < need:
             return self._wait(o, f"Waiting: Upstox has {funds:,.2f} {market.currency} ready, "
                                  f"this trade needs {need:,.2f}")
-        self._send(market, "BUY", symbol, qty, limit, o["rationale"], day, o)
+        self._send(market, "BUY", symbol, qty, limit, o["rationale"], day, o,
+                   self.guards.for_buy(symbol, limit, self._distance(o, limit)) if code == "IN" else None)
 
     def _sell(self, market: Market, p: dict, q: Quote, reason: str) -> None:
         """Send a market order for the whole position. It stays open until Upstox confirms the sale."""
         code, symbol = market.code, p["symbol"]
+        g = self.guards.get(code, symbol)
+        if g and g["status"] == "ACTIVE" and g["gtt_id"] and not p["exit_reason"] and (
+                reason.startswith("Stop hit") or (g["target"] and reason.startswith("Target reached"))):
+            if self.clock() - self._past_stop.setdefault(symbol, self.clock()) < GUARD_WAIT:
+                return  # Upstox acts on this price itself
         # Remember the reason, so the exit is finished even if the price recovers.
         self.store.run("UPDATE positions SET exit_reason=COALESCE(exit_reason,?) WHERE market=? AND symbol=?",
                        reason, code, symbol)
@@ -376,6 +458,8 @@ class LiveDesk(Desk):
             self.store.alert(code, f"sell:{symbol}", f"{symbol} will be sold at the next open: too close to the "
                                                      "end of the session", "ERROR")
             return
+        if g and not self.guards.release(market, g):
+            return  # never sell while Upstox might sell too
         try:
             problem = self._missing_shares(market, p)
         except LoginNeeded:
@@ -391,10 +475,12 @@ class LiveDesk(Desk):
         self._send(market, "SELL", symbol, p["qty"], None, reason, market.local_date(self.clock()).isoformat(), None)
 
     def _send(self, market: Market, side: str, symbol: str, qty: float, limit: float | None, reason: str,
-              day: str, order: dict | None) -> None:
+              day: str, order: dict | None, exits: dict | None = None) -> None:
+        """Send one order. exits is the stop and target that Upstox keeps for an Indian purchase."""
         code, key, tag = market.code, self._key(market, symbol), "tb" + uuid.uuid4().hex[:18]
         self.broker.session.token()  # no login: stop here, before anything is recorded
-        intent = {"market": code, "symbol": symbol, "side": side, "qty": qty, "limit": limit, "reason": reason}
+        intent = {"market": code, "symbol": symbol, "side": side, "qty": qty, "limit": limit, "reason": reason,
+                  **(exits or {})}
         if order:
             self._event("STOCKS_LIVE_ORDER_SENDING", intent, entity_id=tag)  # raises: no audit, no entry
         else:
@@ -409,11 +495,17 @@ class LiveDesk(Desk):
                 c.execute("INSERT INTO broker_orders (id,order_id,market,symbol,instrument_key,side,qty,limit_price,"
                           "status,reason,session_day,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'SENDING',?,?,?,?)",
                           (tag, order and order["id"], code, symbol, key, side, qty, limit, reason, day, now, now))
+                if exits:
+                    Guards.record(c, tag, code, symbol, key, "BUY", qty, limit, exits, now)
         except sqlite3.IntegrityError:
             return  # another order for this stock is open
         row = self.store.one("SELECT * FROM broker_orders WHERE id=?", tag)
         try:
-            broker_id = self.broker.place(code, key, side, qty, limit, tag)
+            if exits:
+                g = self.guards.get(code, symbol)
+                gtt_id = self.broker.place_gtt(key, side, qty, self.guards.legs(g, g["stop"], g["gap"]))
+            else:
+                broker_id = self.broker.place(code, key, side, qty, limit, tag)
         except BrokerRejected as e:
             self._not_placed(row, str(e))
             return
@@ -421,6 +513,12 @@ class LiveDesk(Desk):
             log.exception("Order %s has no clear answer", tag)
             self.store.alert(code, "broker", f"No clear answer for the {symbol} order, so Trabot is looking it up: {e}",
                              "ERROR")
+            return
+        if exits:  # the next check follows the purchase inside it
+            self.guards._set(g, gtt_id=gtt_id, status="ACTIVE")
+            self.store.clear(code, f"buy:{symbol}")
+            if self._entries_stopped(row):  # halted while the order was on its way
+                self.guards.cancel_entry(g)
             return
         self.store.run("UPDATE broker_orders SET status='WORKING', broker_id=?, updated_at=? WHERE id=? AND "
                        "status='SENDING'", broker_id, now, tag)

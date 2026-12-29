@@ -32,7 +32,7 @@ def entry(name, x):
 # ── the new strategies ──────────────────────────────────────────────────────
 def test_steady_prefers_the_calmer_stock_and_skips_one_that_barely_moves():
     calm, wild = entry("STEADY", bars(rising(wave=0.2))), entry("STEADY", bars(rising(wave=3)))
-    assert calm.score > wild.score and calm.stop_distance == pytest.approx(4 * calm.atr)
+    assert calm.score > wild.score and calm.stop_distance == pytest.approx(5 * calm.atr)
     assert entry("STEADY", bars(rising(step=0.02, wave=0.01))) is None
 
 

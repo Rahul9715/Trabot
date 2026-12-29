@@ -22,5 +22,5 @@ def test_a_bonus_issue_sends_no_real_sale_but_a_crash_does(w, bonus):  # noqa: F
     w.now = at("2027-01-06T10:59:00+05:30")
     w.relogin()                                                       # the login ends every night
     w.go("2027-01-06T11:00:00+05:30")
-    w.go("2027-01-06T11:00:20+05:30")
+    w.go("2027-01-06T11:00:45+05:30")
     assert [o["transaction_type"] for o in w.upstox.sent] == (["BUY"] if bonus else ["BUY", "SELL"])

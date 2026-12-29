@@ -22,6 +22,7 @@ from ..audit import record_event
 from ..stocks.data import DataError
 from ..stocks.markets import MARKETS, CalendarError, Market, Session
 from ..stocks.store import Store, utcnow
+from ..stocks.strategies import raise_stop
 from . import costs, rules
 from .feeds import Tick
 from .settings import INTRADAY, LABELS, MARKET_OF, MONTHLY, MONTHLY_MAX_FALL, OPTIONS, SWING, SWING_US, STYLES, ScannerSettings
@@ -352,9 +353,9 @@ class Scanner:
             last = bars[-1].close
             if t["frozen"] or abs(last / t["last_close"] - 1) > JUMP:
                 continue  # the next live quote pauses it
-            stop, high = t["stop"], max(t["high"], last)
-            if t["rule"] == rules.BREAKOUT:
-                stop = max(stop, high - rules.STOP_ATR * rules.atr(bars))
+            # Live prices already move the stop. The bar adds what was missed, except from before the purchase.
+            missed = last if bars[-1].day.isoformat() <= t["opened_day"] else bars[-1].high if t["direction"] > 0 else bars[-1].low
+            stop, high = raise_stop(t["stop"], t["high"], missed, t["direction"])
             held = sum(b.day.isoformat() >= t["opened_day"] for b in bars[-30:])
             leave = None if t["style"] == MONTHLY else rules.short_term_exit(t["rule"], bars, held)
             c.execute("UPDATE paper_trades SET stop=?, high=?, last_close=?, exit_reason=COALESCE(exit_reason,?) WHERE id=?",
@@ -613,6 +614,7 @@ class Scanner:
     def _mark(self, market: Market, session: Session, t: dict, price: float, tick: Tick, legs: list[dict] | None) -> None:
         side, minute = t["direction"], self._minute(session)
         reason = t["exit_reason"]
+        t["stop"], t["high"] = raise_stop(t["stop"], t["high"], price, side)
         if not reason and side * (price - t["stop"]) <= 0:
             reason = f"Stop hit at {t['stop']:.2f}"
         elif not reason and t["target"] and side * (price - t["target"]) >= 0:
@@ -626,8 +628,8 @@ class Scanner:
                 reason = f"Held for {rules.OPTION_MAX_SESSIONS} sessions"
         if not reason:
             pnl, _ = self._value(t, price, legs)
-            self.store.run("UPDATE paper_trades SET mark=?, mark_at=?, pnl=? WHERE id=? AND closed_at IS NULL",
-                           price, tick.at.isoformat(), pnl, t["id"])
+            self.store.run("UPDATE paper_trades SET mark=?, mark_at=?, pnl=?, stop=?, high=? WHERE id=? AND closed_at IS NULL",
+                           price, tick.at.isoformat(), pnl, t["stop"], t["high"], t["id"])
             return
         if not legs:
             book = tick.bid if side > 0 else tick.ask

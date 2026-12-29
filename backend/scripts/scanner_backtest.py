@@ -27,7 +27,7 @@ from multiprocessing import Pool
 
 from app.scanner import costs, rules
 from app.scanner.engine import LIQUID
-from app.stocks.strategies import Bar
+from app.stocks.strategies import Bar, raise_stop
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NIFTY_LOT = 65
@@ -107,9 +107,7 @@ def short_term_one(path: str) -> list[tuple]:
             held += 1
             window = bars[j - 20:j + 1]
             leave = rules.short_term_exit(s.rule, window, held)
-            if s.rule == rules.BREAKOUT:
-                high = max(high, b.close)
-                stop = max(stop, high - rules.STOP_ATR * rules.atr(window))
+            stop, high = raise_stop(stop, high, b.high)
         if exit_:
             exit_ *= 1 - costs.SLIPPAGE
             net = (exit_ - entry) * qty - costs.charges(style, "BUY", entry, qty) - costs.charges(style, "SELL", exit_, qty)
@@ -235,6 +233,7 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                     sell(s, min(b.open, held[s]["stop"]), day)
                 elif b:
                     held[s]["mark"] = b.close
+                    held[s]["stop"], held[s]["high"] = raise_stop(held[s]["stop"], held[s]["high"], b.high)
             if j == i + 2 or (j == i + 1 and len(held) < slots and not trades):  # sale money is free a day later
                 equity = cash + sum(p["qty"] * p["mark"] for p in held.values())
                 for s in ranked[:rules.MOMENTUM_KEEP]:
@@ -246,7 +245,7 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                         if not refusal:
                             fee = costs.charges("MONTHLY", "BUY", price, qty)
                             cash -= price * qty + fee
-                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP), "mark": b.close}
+                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP), "high": price, "mark": b.close}
             curve.append((day, cash + sum(p["qty"] * p["mark"] for p in held.values())))
     return curve, trades
 
@@ -310,6 +309,7 @@ def intraday_trade(x: dict, risk: float = 500, cap: float = 25_000) -> tuple | N
     if refusal:
         return None
     stop, target, exit_ = entry - side * s.stop_distance, entry + side * rules.INTRADAY_TARGET_R * s.stop_distance, bars[-1][4]
+    best = entry
     for i, (minute, o, h, l, c, _) in enumerate(bars[hit:]):
         if i and side * (o - stop) <= 0:
             exit_ = o
@@ -320,6 +320,7 @@ def intraday_trade(x: dict, risk: float = 500, cap: float = 25_000) -> tuple | N
         elif minute >= rules.SQUARE_OFF_MINUTE:
             exit_ = o
         else:
+            stop, best = raise_stop(stop, best, h if side > 0 else l, side)
             continue
         break
     exit_ *= 1 - side * costs.SLIPPAGE
