@@ -14,12 +14,13 @@ import sqlite3
 import uuid
 from datetime import datetime, timedelta
 
-from . import lessons
+from . import fund, lessons
 from .broker import BrokerRejected, BrokerUnknown, LoginNeeded, OrderState, UpstoxBroker
 from .costs import order_charges
 from .data import DataError, Quote
 from .engine import Desk, DeskError
 from .markets import MARKETS, Market
+from .settings import DeskSettings
 from .store import Store, utcnow
 
 log = logging.getLogger("trabot.stocks.live")
@@ -45,6 +46,7 @@ HOLDINGS_LAG = timedelta(minutes=15)   # a new purchase may not show in holdings
 
 class LiveDesk(Desk):
     book = "LIVE"
+    buys_funds = False
     runs_tryouts = False       # the paper desk keeps the record that both books choose by
     default_universe = "LIST"  # real money looks at every stock only if you choose that
 
@@ -63,6 +65,11 @@ class LiveDesk(Desk):
     def lessons(self, code: str) -> dict[str, dict]:
         """Real money uses what the paper desk learned to skip. It never uses a lesson that allows more trades."""
         return {k: v for k, v in self.paper.lessons(code).items() if not k.endswith(lessons.WEAK)}
+
+    def update_settings(self, changes: dict) -> DeskSettings:
+        if self.settings.patched(changes).IN.strategy == fund.NAME:
+            raise DeskError("The Nifty 50 fund is only available with paper money for now.")
+        return super().update_settings(changes)
 
     def choice_view(self, code: str) -> dict:
         return self.paper.choice_view(code)
@@ -127,6 +134,8 @@ class LiveDesk(Desk):
                 changes.update(limits.model_dump(exclude={"mode", *MARKETS}))
             if not self.store.get(f"limits:{code}"):  # the first time, start from this market's paper limits
                 changes[code] = {**limits.market(code).model_dump(), "universe": "LIST"}
+                if changes[code]["strategy"] == fund.NAME:  # paper only
+                    changes[code]["strategy"] = "AUTO"
                 self.store.put(f"limits:{code}", True)
             changes[code] = {**changes.get(code, {}), "enabled": True}
             self.update_settings(changes)

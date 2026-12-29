@@ -50,6 +50,7 @@ class Strategy:
     lookback: int = 126
     exit_days: int = 0      # leave after a close below the average of this many days
     hold_days: int = 0      # leave after this many sessions
+    fund: str = ""          # the one fund it buys, instead of choosing stocks (fund.py)
 
     @property
     def warmup(self) -> int:
@@ -63,7 +64,15 @@ STRATEGIES = {
     "PULLBACK": Strategy("PULLBACK", "Dip in an uptrend (days)", hold_days=10),
     "SQUEEZE": Strategy("SQUEEZE", "Quiet base breakout (20-day high)", exit_days=50),
     "SURGE": Strategy("SURGE", "Big move on heavy volume", hold_days=40),
+    "NIFTY50": Strategy("NIFTY50", "Nifty 50 fund (NIFTYBEES)", fund="NIFTYBEES"),
 }
+STOCK_STRATEGIES = {n: s for n, s in STRATEGIES.items() if not s.fund}
+FUND_STOP = 0.20        # below the fund's highest close
+
+
+def names_for(market: str) -> list[str]:
+    """The strategies a market can choose from."""
+    return list(STRATEGIES if market == "IN" else STOCK_STRATEGIES)
 
 
 def sma(bars: Sequence[Bar], n: int) -> float:
@@ -96,7 +105,7 @@ def _daily_swing(bars: Sequence[Bar]) -> float:
 
 def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
     """Entry signal on the last completed bar, to be filled at the next open or not at all."""
-    if len(bars) < s.warmup:
+    if s.fund or len(bars) < s.warmup:
         return None
     last = bars[-1]
     trend = sma(bars, s.trend_days)
@@ -159,6 +168,8 @@ def find_entry(bars: Sequence[Bar], s: Strategy) -> Entry | None:
 def trailing_stop(bars: Sequence[Bar], s: Strategy, stop: float, high_close: float) -> tuple[float, float]:
     """New (stop, highest close) after a completed bar. The stop only ever moves up."""
     high = max(high_close, bars[-1].close)
+    if s.fund:
+        return max(stop, high * (1 - FUND_STOP)), high
     if len(bars) < 15:
         return stop, high
     return max(stop, high - s.trail_atr * atr(bars)), high

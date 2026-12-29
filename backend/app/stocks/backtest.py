@@ -20,7 +20,7 @@ from pathlib import Path
 from .costs import order_charges
 from .markets import MARKETS
 from .sizing import size_position
-from .strategies import STRATEGIES, Bar, Strategy, find_entry, market_healthy, should_exit, trailing_stop
+from .strategies import STOCK_STRATEGIES, STRATEGIES, Bar, Strategy, find_entry, market_healthy, should_exit, trailing_stop
 
 
 def clean(bars: list[Bar]) -> list[Bar]:
@@ -171,7 +171,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("market", choices=sorted(MARKETS))
     ap.add_argument("path")
-    ap.add_argument("--strategy", choices=sorted(STRATEGIES), default="MOMENTUM")
+    ap.add_argument("--strategy", choices=sorted(STOCK_STRATEGIES), default="MOMENTUM")
     ap.add_argument("--capital", type=float, help="local currency")
     ap.add_argument("--risk", type=float, help="local currency per trade")
     ap.add_argument("--positions", type=int, default=2)
