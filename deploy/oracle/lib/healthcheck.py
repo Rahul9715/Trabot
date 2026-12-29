@@ -2,6 +2,7 @@
 
 HEALTHCHECK_URL (in /etc/trabot/ops.env) is a healthchecks.io ping address. The monitor
 emails when pings stop, which also covers the whole server being gone.
+HEALTHCHECK_TRADES_URL is an optional second check. It fails while a trade needs the owner's attention.
 After three failed backend checks in a row, the backend is restarted.
 """
 import json
@@ -100,8 +101,8 @@ def restart_if_stuck(backend_ok: bool) -> str | None:
     return "backend restarted automatically"
 
 
-def ping(ok: bool, message: str) -> None:
-    url = os.getenv("HEALTHCHECK_URL", "").strip().rstrip("/")
+def ping(ok: bool, message: str, setting: str = "HEALTHCHECK_URL") -> None:
+    url = os.getenv(setting, "").strip().rstrip("/")
     if not url:
         return
     try:
@@ -110,6 +111,17 @@ def ping(ok: bool, message: str) -> None:
             pass
     except Exception as exc:
         print(f"Could not reach the downtime monitor ({type(exc).__name__})", file=sys.stderr)
+
+
+def check_trades() -> str:
+    """What needs attention, or an empty string. Not being able to tell counts as a problem."""
+    script = Path(__file__).with_name("attention.py")
+    try:
+        out = subprocess.run(["runuser", "-u", "trabot", "--", "/usr/bin/python3", "-I", str(script)],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return "the alerts could not be read"
+    return out.stdout.strip() if out.returncode == 0 else "the alerts could not be read"
 
 
 def main() -> int:
@@ -121,6 +133,10 @@ def main() -> int:
     message = ("Problems: " + "; ".join(problems)) if problems else f"OK. Bot status: {bot}"
     print(message)
     ping(not problems, message)
+    if os.getenv("HEALTHCHECK_TRADES_URL", "").strip():
+        trades = check_trades()
+        print(f"Trades: {trades or 'OK'}")
+        ping(not trades, f"{trades}. Open the Trabot dashboard." if trades else "OK", "HEALTHCHECK_TRADES_URL")
     return 1 if problems else 0
 
 

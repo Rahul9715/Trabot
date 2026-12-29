@@ -25,3 +25,7 @@ Real execution is limited to the stock desk and gated by a server setting, an au
 ## Stock desk (`backend/app/stocks/`)
 
 A self-contained paper desk for Indian and US stocks, separate from the intraday engine's in-memory state. It has its own durable SQLite database, background runner and `/api/stocks` routes. The dashboard's emergency kill switch halts it too. See [docs/STOCKS_DESK.md](docs/STOCKS_DESK.md).
+
+## Scanner (`backend/app/scanner/`)
+
+Scans all liquid NSE and US stocks and all NSE option underlyings, and paper-trades the setups. It reuses the stock desk's calendars, data clients and SQLite store class, but has its own database, runner and `/api/scanner` routes. `rules.py` holds pure functions shared with `scripts/scanner_backtest.py`. It has no order code, so it can't place real orders. See [docs/SCANNER.md](docs/SCANNER.md).

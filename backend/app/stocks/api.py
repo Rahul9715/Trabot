@@ -105,6 +105,13 @@ def heartbeat_ages() -> dict[str, int | None]:
     return ages
 
 
+def stop_losses() -> list[dict]:
+    """The stop-loss settings of each book for the dashboard. The real one is listed once real money is in use."""
+    live = live_desk()
+    books = [desk()] + ([live] if live.active or live.store.one("SELECT 1 FROM positions") else [])
+    return [{"book": d.book, "off_until": d.stops_off_until, "max_pct": d.settings.max_stop_loss_pct} for d in books]
+
+
 def emergency_halt() -> None:
     """Called by the dashboard's emergency kill switch. Halts both books, real money first."""
     try:
@@ -136,6 +143,10 @@ def _market_view(d: Desk, code: str) -> dict:
     except CalendarError:
         pass  # the engine raises the alert
     scan = d.store.one("SELECT * FROM scans WHERE market=? ORDER BY session_day DESC LIMIT 1", code)
+    try:
+        view["choice"] = d.choice_view(code) if d.settings.market(code).strategy == "AUTO" else None
+    except CalendarError:
+        view["choice"] = None
     return {**view, "account": d.account(code), "day_pnl": d.day_pnl(code, day),
             "locked_today": d.store.get(f"lock:{code}") == day,
             "heartbeat": d.store.get(f"heartbeat:{code}"),
@@ -161,10 +172,11 @@ def overview(book: Book | None = None):
     d, live = _book(book), live_desk()
     s = d.store
     return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "settings": d.settings.model_dump(),
-            "strategies": {k: v.label for k, v in STRATEGIES.items()},
+            "strategies": {"AUTO": "Automatic: Trabot chooses, or stays in cash", **{k: v.label for k, v in STRATEGIES.items()}},
             "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
-            "positions": s.all("SELECT * FROM positions ORDER BY market, symbol"),
+            "stops_off_until": d.stops_off_until,
+            "positions": [{**p, "stop": d.stop_price(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
             "orders": s.all("SELECT * FROM orders WHERE side='BUY' ORDER BY created_at DESC, score DESC LIMIT 40"),
             "trades": s.all("SELECT * FROM trades ORDER BY id DESC LIMIT 50"),
             "alerts": s.all("SELECT * FROM alerts ORDER BY level, since"),
@@ -205,6 +217,15 @@ def switch(body: Switch, book: Book | None = None):
         raise HTTPException(403, "Use the real-money switch.")
     _do(lambda: d.switch(body.on))
     return {"on": d.is_on}
+
+
+@router.post("/stops")
+def stops(body: Switch, book: Book | None = None):
+    d = _book(book)
+    if not body.on and d.book == "LIVE":
+        raise HTTPException(403, "Use /live/stops-off, which needs an authenticator code.")
+    d.set_stops(body.on)
+    return {"off_until": d.stops_off_until}
 
 
 @router.patch("/settings")
@@ -266,6 +287,13 @@ def live_switch_on():
     """Allow new real trades again after they were turned off, without leaving real-money mode."""
     _do(lambda: live_desk().switch(True))
     return {"on": True}
+
+
+@router.post("/live/stops-off", dependencies=[Depends(require_recent_mfa)])
+def live_stops_off():
+    """Real positions have no stop-loss until 8 AM India time, or until stops are turned on again."""
+    live_desk().set_stops(False)
+    return {"off_until": live_desk().stops_off_until}
 
 
 @router.patch("/live/settings", dependencies=[Depends(require_recent_mfa)])

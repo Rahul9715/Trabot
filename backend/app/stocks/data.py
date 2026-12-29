@@ -6,13 +6,17 @@ Missing data stays missing; no adapter fills a gap with an invented price.
 """
 from __future__ import annotations
 
+import codecs
 import gzip
+import io
 import json
 import re
+import threading
 import time
+from array import array
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Iterable, Protocol
+from typing import Iterable, Iterator, Protocol
 from urllib.parse import quote as urlquote
 from zoneinfo import ZoneInfo
 
@@ -20,6 +24,11 @@ import httpx
 
 from .backtest import clean
 from .strategies import Bar
+
+
+UPSTOX_API = "api.upstox.com"
+MIN_GAP = 0.14                   # seconds between Upstox calls, below its limit of 500 a minute
+BARS_RETRY = 14 * 60             # seconds before asking again for a stock whose latest bar was missing
 
 
 class DataError(RuntimeError):
@@ -33,6 +42,13 @@ class Quote:
     source: str
     bid: float | None = None
     ask: float | None = None
+    previous: float | None = None  # the last session's close, adjusted by the exchange for a split or bonus
+
+
+def previous_close(q: dict) -> float | None:
+    """From an Upstox quote, where net_change is the move since the previous close."""
+    change = q.get("net_change")
+    return None if change is None else (float(q["last_price"]) - float(change) or None)
 
 
 class StockData(Protocol):
@@ -53,13 +69,37 @@ def _utc(stamp: str) -> datetime:
     return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", stamp).replace("Z", "+00:00"))
 
 
+def instrument_rows(raw: bytes) -> Iterator[dict]:
+    """Read a gzipped JSON list one object at a time. NSE's list is about 60 MB unpacked, and loading it whole
+    needs over 200 MB, which is too much for a small server."""
+    decoder, text, buffer = json.JSONDecoder(), codecs.getincrementaldecoder("utf-8")(), ""
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as f:
+        while chunk := f.read(1 << 18):
+            buffer += text.decode(chunk)
+            at = 0
+            while (start := buffer.find("{", at)) >= 0:
+                try:
+                    row, at = decoder.raw_decode(buffer, start)
+                except ValueError:
+                    break  # the rest of this object is in the next chunk
+                yield row
+            buffer = buffer[at:]
+    if buffer.strip(" \r\n\t,") not in ("]", "[]"):
+        raise DataError("The instrument list is incomplete")
+
+
 class _Http:
+    _pace, _last = threading.Lock(), 0.0  # shared, because Upstox counts calls for the whole account
     def __init__(self, transport: httpx.BaseTransport | None = None):
         self.client = httpx.Client(timeout=20, transport=transport, follow_redirects=True)
 
     def get(self, url: str, headers: dict | None = None, params: dict | None = None) -> httpx.Response:
         host = httpx.URL(url).host
         for attempt in range(3):
+            if host == UPSTOX_API:
+                with _Http._pace:
+                    time.sleep(max(0.0, _Http._last + MIN_GAP - time.monotonic()))
+                    _Http._last = time.monotonic()
             try:
                 r = self.client.get(url, headers=headers, params=params)
             except httpx.HTTPError as e:
@@ -86,6 +126,7 @@ class UpstoxIndia:
         self._keys: dict[str, str] = {}
         self._ticks: dict[str, float] = {}
         self._keys_at = 0.0
+        self._bars: dict[str, tuple] = {}  # key -> (start, end, when fetched, numbers), for the latest end day only
 
     def configured(self) -> str | None:
         return None if self.token else "Set UPSTOX_ANALYTICS_TOKEN in backend/.env to get Indian prices."
@@ -96,8 +137,7 @@ class UpstoxIndia:
     def keys(self) -> dict[str, str]:
         if not self._keys or time.monotonic() - self._keys_at > 86400:
             raw = self.http.get(self.INSTRUMENTS).content
-            rows = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
-            rows = [r for r in rows if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"]
+            rows = [r for r in instrument_rows(raw) if r.get("segment") == "NSE_EQ" and r.get("instrument_type") == "EQ"]
             self._keys = {r["trading_symbol"]: r["instrument_key"] for r in rows}
             # The file gives the price step in paise.
             self._ticks = {r["trading_symbol"]: float(r["tick_size"]) / 100 for r in rows if r.get("tick_size")}
@@ -110,15 +150,40 @@ class UpstoxIndia:
         return self._ticks.get(symbol)
 
     def daily_bars(self, symbols, start, end):
-        keys, out = self.keys(), {}
-        for s in symbols:
-            if s not in keys:
-                continue
-            r = self.http.get(f"{self.BASE}/historical-candle/{urlquote(keys[s], safe='')}/days/1/{end}/{start}",
-                              self._headers())
-            out[s] = clean([Bar(date.fromisoformat(c[0][:10]), *map(float, c[1:6]))
-                            for c in r.json().get("data", {}).get("candles", [])])
-        return out
+        keys = self.keys()
+        return {s: self.history(keys[s], start, end) for s in symbols if s in keys}
+
+    def _kept(self, key: str, start: date, end: date) -> array | None:
+        """Bars already fetched for this end day, by the stock desk or the scanner."""
+        first, last, at, numbers = self._bars.get(key, (None, None, 0, None))
+        if last != end or first > start:
+            return None
+        complete = len(numbers) and numbers[-6] == end.toordinal()
+        return numbers if complete or time.monotonic() - at < BARS_RETRY else None
+
+    def history(self, key: str, start: date, end: date) -> list[Bar]:
+        numbers = self._kept(key, start, end)
+        if numbers is None:
+            r = self.http.get(f"{self.BASE}/historical-candle/{urlquote(key, safe='')}/days/1/{end}/{start}", self._headers())
+            bars = clean([Bar(date.fromisoformat(c[0][:10]), *map(float, c[1:6]))
+                          for c in (r.json().get("data") or {}).get("candles", [])])
+            # Plain numbers take about 14 MB for every liquid stock. Bar objects would take several times that.
+            numbers = array("d", (n for b in bars for n in (b.day.toordinal(), *b[1:])))
+            for old in [k for k, kept in list(self._bars.items()) if kept[1] < end]:
+                self._bars.pop(old, None)
+            self._bars[key] = (start, end, time.monotonic(), numbers)
+            return bars
+        first = start.toordinal()
+        return [Bar(date.fromordinal(int(numbers[i])), *numbers[i + 1:i + 6])
+                for i in range(0, len(numbers), 6) if numbers[i] >= first]
+
+    def warm(self, symbols, start, end, limit: int) -> int:
+        """Fetch up to `limit` stocks that daily_bars would still have to ask for. Returns how many are left."""
+        keys = self.keys()
+        todo = [keys[s] for s in symbols if s in keys and self._kept(keys[s], start, end) is None]
+        for key in todo[:limit]:
+            self.history(key, start, end)
+        return max(0, len(todo) - limit)
 
     def quotes(self, symbols):
         keys = {s: k for s, k in self.keys().items() if s in set(symbols)}
@@ -135,7 +200,7 @@ class UpstoxIndia:
             depth = q.get("depth") or {}
             bid, ask = (((depth.get(side) or [{}])[0]).get("price") for side in ("buy", "sell"))
             out[symbol] = Quote(float(q["last_price"]), datetime.fromtimestamp(int(traded) / 1000, timezone.utc),
-                                "Upstox", *_sane_book(bid, ask))
+                                "Upstox", *_sane_book(bid, ask), previous_close(q))
         return out
 
 
@@ -156,6 +221,10 @@ class AlpacaUS:
         return {"APCA-API-KEY-ID": self.key, "APCA-API-SECRET-KEY": self.secret}
 
     def daily_bars(self, symbols, start, end):
+        symbols = list(symbols)
+        if len(symbols) > 400:  # keep the address of each request short
+            return {s: b for i in range(0, len(symbols), 400)
+                    for s, b in self.daily_bars(symbols[i:i + 400], start, end).items()}
         # The free plan serves full-market history once it is at least 15 minutes old.
         now = datetime.now(timezone.utc)
         until = min(now - timedelta(minutes=16), datetime(end.year, end.month, end.day, tzinfo=timezone.utc)

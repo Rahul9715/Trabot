@@ -610,7 +610,7 @@ def test_india_order_book_may_be_a_bare_list(tmp_path):
 # ── API ─────────────────────────────────────────────────────────────────────
 
 GUARDED = [("post", "/live/on"), ("post", "/live/switch-on"), ("patch", "/live/settings"),
-           ("post", "/live/halt/clear"), ("post", "/live/orders/x/outcome"), ("post", "/live/positions/IN/AAA/sold"),
+           ("post", "/live/stops-off"), ("post", "/live/halt/clear"), ("post", "/live/orders/x/outcome"), ("post", "/live/positions/IN/AAA/sold"),
            ("post", "/live/positions/IN/AAA/split")]
 
 

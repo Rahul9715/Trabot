@@ -64,7 +64,8 @@ def test_every_route_needs_a_login_except_the_listed_ones(clock):
     assert checked > 35
     for path in ("/docs", "/openapi.json", "/nothing", "/api//status", "/api/health/"):
         assert client.get(path, follow_redirects=False).status_code == 401
-    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds"}
+    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds",
+                                                     "scanner_age_seconds"}
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/market") as ws:
             ws.receive_json()
@@ -234,7 +235,8 @@ def test_login_works_and_trading_stops_without_the_audit_ledger(clock, monkeypat
 
 
 def test_selling_and_stopping_never_wait_for_the_audit_ledger():
-    for path in ("/api/kill-switch", "/api/stocks/halt", "/api/stocks/live/off", "/api/stocks/positions/IN/SBIN/close"):
+    for path in ("/api/kill-switch", "/api/stocks/halt", "/api/stocks/live/off", "/api/stocks/stops",
+                 "/api/stocks/positions/IN/SBIN/close"):
         assert main.works_without_audit("POST", path)
     for path in ("/api/orders/paper", "/api/stocks/live/on", "/api/stocks/positions/IN/SBIN/split", "/api/config"):
         assert not main.works_without_audit("POST", path)

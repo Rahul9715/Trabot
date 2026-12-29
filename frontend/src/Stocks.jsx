@@ -33,7 +33,8 @@ export function StocksTab({call}){
 
   const real=d.mode==='LIVE',live=d.live;
   const saveSettings=(changes,done)=>act(real?'/live/settings':'/settings',changes,done,'PATCH');
-  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.':'Open positions are still protected by their stops.';
+  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.'
+    :d.stops_off_until?'Stop-losses are off.':'Open positions are still protected by their stops.';
   // The real book lists only markets that have used real money.
   const shown=d.markets.filter(m=>!real||live.markets[m.code].used);
   const auto=d.settings.mode==='AUTO';
@@ -86,11 +87,12 @@ export function StocksTab({call}){
 
     <section className="panel">
       <div className="panel-title"><span>Open positions ({d.positions.length})</span></div>
+      {d.stops_off_until&&<p className="red small">Stop-losses are OFF until {when(d.stops_off_until)} your time. Turn them on in the Dashboard tab.</p>}
       {d.positions.length===0?<p className="muted">No open positions.</p>:
       <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Last price</th><th>Stop</th><th>P&amp;L before exit costs</th><th></th></tr></thead>
       <tbody>{d.positions.map(p=>{const c=CUR[p.market],pnl=(p.mark-p.entry)*p.qty-p.entry_charges;return <tr key={p.market+p.symbol}>
         <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
-        <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}</td>
+        <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}{d.stops_off_until&&<div className="red small">Off</div>}</td>
         <td className={tone(pnl)}>{signed(pnl,c)}</td>
         <td>{p.frozen?<SplitForm p={p} real={real} act={act} busy={busy}/>:p.exit_reason?<span className="muted small">Selling when the market is open: {p.exit_reason}</span>
           :<button className="secondary" disabled={busy} onClick={()=>act(`/positions/${p.market}/${encodeURIComponent(p.symbol)}/close`,{},`${p.symbol} will be sold at the next live price.`)}>Sell</button>}</td>
@@ -124,8 +126,21 @@ function MarketCard({m,fx,badge}){
     <div className="kv"><span>Cash ready to use</span><b>{money(a.settled_cash,c)}</b></div>
     {c==='USD'&&<p className="muted small">{fx?`$1 = ₹${fx.rate.toFixed(2)} (${fx.source}, ${fx.day})`:'Waiting for a USD/INR rate before adding dollars.'}</p>}
     <p className="muted small">{s?`Last check ${s.day}: ${s.checked} stocks, ${s.above_trend_pct}% in an uptrend, ${s.signals} signals. ${!s.healthy?'Fewer than half are in an uptrend, so no new trades.':s.note||''}`:'No scan yet.'}</p>
+    {m.choice&&<StrategyChoice c={m.choice}/>}
     {s&&Object.keys(s.refused||{}).length>0&&<details className="sources"><summary>Skipped signals</summary><ul className="small">{Object.entries(s.refused).map(([k,v])=><li key={k}>{k}: {v}</li>)}</ul></details>}
   </section>;
+}
+
+const NICK={MOMENTUM:'Momentum',BREAKOUT:'Breakout'};
+const MONTH=m=>new Date(m+'-15').toLocaleString([],{month:'long',year:'numeric'});
+function StrategyChoice({c}){
+  return <div className="strategy-choice">
+    <div className="kv"><span>Automatic choice for {MONTH(c.month)}</span><b>{c.strategy?NICK[c.strategy]||c.strategy:'Cash, no new trades'}</b></div>
+    <details className="sources"><summary>Why, and how each strategy is doing</summary>
+      <ul className="small">{c.verdicts.map(v=><li key={v.strategy}>{v.why}. {c.tryouts[v.strategy]?.day?`Its try-out holds ${c.tryouts[v.strategy].open} stocks as of ${c.tryouts[v.strategy].day}.`:'Its live try-out starts with the next evening check.'}</li>)}</ul>
+      <p className="muted small">Try-outs are pretend accounts that follow each strategy every day, whether or not it is chosen. The choice is made once a month, needs a clear lead over cash, and never affects open positions or the paper and real-money switch.</p>
+    </details>
+  </div>;
 }
 
 function SplitForm({p,real,act,busy}){
@@ -229,7 +244,9 @@ function SettingsForm({d,codes,save:send,busy}){
       {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
       <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>
         {Object.entries(d.strategies).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
-      <div className="config-field"><label>Watchlist<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>
+      <div className="config-field"><label>Stocks to check<select className="mode-select" value={f[c].universe} onChange={e=>set(c,'universe',e.target.value)}>
+        <option value="ALL">{c==='IN'?'All liquid NSE stocks (about 1,000)':'The 1,000 most traded US stocks'}</option><option value="LIST">Only my own list</option></select></label></div>
+      {f[c].universe==='LIST'&&<div className="config-field"><label>My list<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>}
     </fieldset>)}</div>
   </section>;
 }

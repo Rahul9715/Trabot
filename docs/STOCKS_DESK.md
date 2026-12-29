@@ -26,6 +26,10 @@ In **approval** mode you approve each trade. In **automatic** mode the desk appr
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
 - **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
 
+**Which strategy:** by default Trabot chooses one for each market once a month, or stays in cash when neither has a good enough record. See [STRATEGY_SELECTION.md](STRATEGY_SELECTION.md).
+
+**Stocks to check:** paper trading checks every liquid stock by default (about 1,000 in each market), using the list and prices the [Scanner](SCANNER.md) reads each evening. You can choose your own list of up to 100 instead. Real money starts with your own list.
+
 Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highest close. New trades need at least half the watchlist to be above its 200-day average.
 
 ## Default limits (₹50,000)
@@ -38,6 +42,14 @@ Both start with a stop 2.5 ATR below the entry and trail 3.5 ATR below the highe
 | Open positions | 2 | 1 |
 
 All are editable in the Stocks tab. Every new trade stops after a ₹5,000 fall from peak P&L. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
+
+### Stop-loss controls (Dashboard tab)
+
+- **Maximum loss per trade** is 20% of the money used in the trade by default, and can be 1% to 50%. The stop is the strategy's own or this maximum, whichever is closer to the entry. A change also applies to open positions, so lowering it can sell one at the next price.
+- At 20% it rarely matters: in the India backtest from November 2022 to December 2026 it changed no trade. The strategies' own stops were closer.
+- A maximum closer than the strategy's stop also changes the size of new trades, because risk per trade stays the same in rupees. Very low values make most trades fail the cost check.
+- **Turn off for this session** stops all stop-loss sales until 8 AM India time, which covers the India day and the US night after it. Then stops come back on, and a position already past its stop is sold at the next live price. Rule exits, selling by hand, loss limits and halts keep working.
+- Paper and real money have separate settings. The paper one also covers the Dashboard's intraday paper trades, which close at their stop when a live price passes it. Those trades don't close at their target by themselves.
 
 A stop limits a loss, it doesn't cap it. If a stock gaps below its stop, the sale fills at the lower price.
 
@@ -57,7 +69,7 @@ Frankfurter FX ─┘                 │
 | Two copies running | A 90-second lease lets one process trade |
 | One market's data fails | Markets run separately, and a failed scan can't stop stop-loss checks |
 | Old or missing price | No fill. An unprotected position raises an alert |
-| Split mistaken for a crash | A move over 30% pauses the position until you confirm the ratio |
+| Split mistaken for a crash | A move over 30%, or a previous close the exchange changed by more than 8% (India only, as in a bonus issue), pauses the position until you confirm the ratio |
 | Audit ledger fails | No new entries. Exits still run and raise an alert |
 | Unknown trading calendar | Fails closed |
 
@@ -80,7 +92,25 @@ Same rules, sizing, costs and 5 bps slippage per fill as the desk. Signals use t
 
 No result is statistically significant (every t-statistic is between −1.4 and 1.7). The US runs have too few trades to conclude anything.
 
-**Data:** India is `Ram9219/NIFTY-50-Stock-Market-Data-2000---2022-` (50 stocks). US is `all_stocks_5yr.csv` from `plotly/datasets`, limited to the 50 stocks with the highest traded value in the first 60 sessions. Both are third-party, unverified and old, and are not committed here. The lists contain only companies that survived into later index lists, which flatters every number, including Hold. Recent years are untested.
+**Data:** India is `Ram9219/NIFTY-50-Stock-Market-Data-2000---2022-` (50 stocks). US is `all_stocks_5yr.csv` from `plotly/datasets`, limited to the 50 stocks with the highest traded value in the first 60 sessions. Both are third-party, unverified and old, and are not committed here. The lists contain only companies that survived into later index lists, which flatters every number, including Hold. Newer prices are tested below.
+
+### Newer, unseen prices
+
+The same rules on prices they were not written with, after costs:
+
+| Market | Strategy | Period | Trades | Return | Holding the same stocks |
+|---|---|---|---|---|---|
+| India, current watchlist | Momentum | Nov 2022 to Dec 2026 | 64 | −1.0% | +54.7% |
+| | Breakout | Nov 2022 to Dec 2026 | 56 | −36.5% | +54.7% |
+| US, 14 of the 35 watchlist stocks | Momentum | Mar 2018 to Dec 2026 | | +44% | +622% |
+| | Breakout | Mar 2018 to Dec 2026 | | +114% | +622% |
+
+| India, every liquid stock | Momentum | Nov 2022 to Dec 2026 | 65 | +27.8% | +46% (Nifty 50 fund) |
+| | Breakout | Nov 2022 to Dec 2026 | 66 | +21.4% | +46% (Nifty 50 fund) |
+
+Checking every liquid stock did better than the short list, but the difference could be chance (t = 0.6 for both). With slightly different handling of missing prices, Momentum made +37% and Breakout lost 18%, which shows how much luck is involved. The backtest leaves out the desk's drawdown halt, and it still trailed a Nifty 50 fund.
+
+Both strategies trailed simply holding in both markets. The watchlists were chosen recently, which flatters every column. The other 21 US stocks weren't in the data. Sources are in [SCANNER.md](SCANNER.md#data).
 
 Run it on your own data: `cd backend && python -m app.stocks.backtest IN <folder-of-SYMBOL.csv> --strategy MOMENTUM --from 2018-01-01`
 

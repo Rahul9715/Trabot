@@ -12,14 +12,16 @@ from .state import state
 from .risk import validate, current_daily_pnl
 from .upstox import UpstoxClient
 from .feed import feed
-from . import auth, llm, searxng
+from . import auth, keeper, llm, searxng
 from .security import SecurityMiddleware
 from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      LIVE_TRADING_ENABLED, LIVE_TRADING_ACK, UPSTOX_MODE,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
+from .scanner import api as scanner_api
 from .stocks import api as stocks_api
+from . import stop_loss
 
 from contextlib import asynccontextmanager
 import asyncio as _asyncio
@@ -28,23 +30,30 @@ import asyncio as _asyncio
 async def _lifespan(app):
     from .strategy import run_strategies
     auth.announce_setup()
+    helper = keeper.Keeper(lambda: refresh_intelligence(IntelligenceRefresh()))
+    helper.start()
     async def _loop():
         while True:
             try:
                 run_strategies()
             except Exception:
                 pass
+            stop_loss.check(state)
             await _asyncio.sleep(1)
     task = _asyncio.create_task(_loop())
     stocks_api.start()
+    scanner_api.start()
     yield
     task.cancel()
+    await _asyncio.to_thread(scanner_api.stop)
     await _asyncio.to_thread(stocks_api.stop)
+    await _asyncio.to_thread(helper.stop)
 
 app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 init_audit()
 app.include_router(stocks_api.router)
+app.include_router(scanner_api.router)
 upstox = UpstoxClient()
 oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 
@@ -77,13 +86,8 @@ def readiness():
             intel_ok = intel_age <= INTELLIGENCE_MAX_AGE_MINUTES * 60
         except Exception:
             pass
-    feed_ok = bool(state.connected and state.last_feed_at)
-    if feed_ok:
-        try:
-            feed_age = (now - datetime.fromisoformat(state.last_feed_at)).total_seconds()
-            feed_ok = feed_age <= 10
-        except Exception:
-            feed_ok = False
+    feed_now = keeper.feed_status(now)
+    feed_ok = feed_now["state"] == "LIVE"
     audit_ok = audit_health()["available"]
     ready = bool(state.bot_enabled and intel_ok and feed_ok and audit_ok and not state.kill_switch and not state.daily_loss_lock)
     return {
@@ -98,6 +102,8 @@ def readiness():
             "audit_ledger_available": audit_ok
         },
         "intelligence_age_seconds": round(intel_age, 1) if intel_age is not None else None,
+        "feed_state": feed_now["state"],
+        "market_opens_at": feed_now["opens_at"],
         "feed_last_update": state.last_feed_at,
         "intelligence_last_update": state.intelligence_updated_at
     }
@@ -106,15 +112,19 @@ def readiness():
 # These stop trading or sell, so they must work even when nothing can be recorded. Where one of them
 # can also start something, its own route records that first and fails if it can't.
 _WORKS_WITHOUT_AUDIT = {("POST", "/api/bot"), ("POST", "/api/kill-switch"), ("DELETE", "/api/approval/session"),
-                        ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off")}
+                        ("POST", "/api/stocks/halt"), ("POST", "/api/stocks/switch"), ("POST", "/api/stocks/live/off"),
+                        ("POST", "/api/scanner/halt"), ("POST", "/api/scanner/switch")}
 
 def works_without_audit(method: str, path: str) -> bool:
     return (method, path) in _WORKS_WITHOUT_AUDIT or (
-        method == "POST" and path.startswith("/api/stocks/positions/") and path.endswith("/close"))
+        method == "POST" and path.startswith(("/api/stocks/positions/", "/api/scanner/trades/")) and path.endswith("/close"))
+
+_WORKS_WITHOUT_AUDIT.add(("POST", "/api/stocks/stops"))  # turning stops off records that first, or fails
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/account", "/api/orders", "/api/candidates",
                    "/api/market/latest", "/api/intelligence/latest", "/api/config",
-                   "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score"}
+                   "/api/strategy/config", "/api/approval", "/api/stocks/overview", "/api/stocks/score",
+                   "/api/scanner/overview"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path
@@ -144,7 +154,8 @@ async def audit_api_requests(request, call_next):
 def health():
     """Open without a login, for uptime checks. Keep account and trading details out of it."""
     return {"status": "ok", "mode": "paper", "bot_status": state.bot_status,
-            "stock_engine_age_seconds": stocks_api.heartbeat_ages()}
+            "stock_engine_age_seconds": stocks_api.heartbeat_ages(),
+            "scanner_age_seconds": scanner_api.heartbeat_ages()}
 
 @app.get("/api/status")
 def status():
@@ -167,6 +178,7 @@ def status():
         "web_search": AI_WEB_SEARCH_ENABLED,
         "strategy_enabled": state.strategy_enabled,
         "strategy_name": state.strategy_name,
+        "stop_losses": stocks_api.stop_losses(),
         "approval_active": state.approval is not None,
         "approval_expires": state.approval.get("expires_at") if state.approval else None,
     }
@@ -187,7 +199,7 @@ def bot_control(c: BotControl):
     state.bot_status = "STARTING"
     state.kill_switch = False
     return {"bot_enabled": True, "status": "STARTING",
-            "message": "Bot started. It will show READY only after fresh market feed and global intelligence checks pass."}
+            "message": "Bot started. It shows READY while the market is open and every check passes. Global intelligence refreshes by itself."}
 
 @app.post("/api/autonomy")
 def autonomy(c: AutonomyConfig):
@@ -253,7 +265,10 @@ def kill():
     state.kill_switch = True
     state.autonomous_mode = False
     try:
-        stocks_api.emergency_halt()
+        try:
+            stocks_api.emergency_halt()
+        finally:
+            scanner_api.emergency_halt()
     finally:
         record_event("EMERGENCY_KILL_SWITCH", {"reason": "user_action"})
     return {"kill_switch": True, "autonomous_mode": False,
@@ -390,18 +405,23 @@ class OptionsRequest(StrictModel):
 async def options_analyze(req: OptionsRequest):
     """Rank defined-risk options structures for a view. Analysis only — never places orders."""
     from . import options as opt
-    from .upstox import option_chain, option_expiries
+    from .upstox import INDEX_KEYS, option_chain, option_expiries
     chain, spot, lot, dte, expiry = req.chain, req.spot, req.lot_size, req.dte_days, req.expiry
     if chain is None:
         try:
-            exps, lot_api = await option_expiries(req.underlying)
+            key = req.underlying
+            if key.upper() not in INDEX_KEYS:
+                key = (await _asyncio.to_thread(scanner_api.underlyings)).get(key.upper())
+                if not key:
+                    raise RuntimeError(f"NSE has no options on {req.underlying}.")
+            exps, lot_api = await option_expiries(key)
             lot = lot or lot_api
             today = datetime.now(timezone.utc).date()
             if not expiry:
                 expiry = next((e for e in exps if (date.fromisoformat(e) - today).days >= 2), None)
             if not expiry:
                 raise RuntimeError("No usable expiry returned by Upstox.")
-            chain, spot = await option_chain(req.underlying, expiry)
+            chain, spot = await option_chain(key, expiry)
             dte = (date.fromisoformat(expiry) - today).days + 0.5
         except Exception as e:
             raise HTTPException(503, f"Option chain unavailable: {e}")
@@ -503,7 +523,8 @@ def paper_order(s: Signal):
 
 @app.get("/api/orders")
 def orders():
-    return state.orders
+    pct = stocks_api.desk().settings.max_stop_loss_pct
+    return [{**o, "stop_now": round(stop_loss.level(o, pct), 2)} if o.get("status") == "OPEN" else o for o in state.orders]
 
 
 @app.patch("/api/orders/{signal_id}")
@@ -651,11 +672,11 @@ def patch_config(c: ConfigPatch):
 
 @app.post("/api/kill-switch/reset")
 def kill_switch_reset():
-    if not state.bot_enabled:
-        raise HTTPException(409, "Start the bot before releasing the kill switch.")
-    state.kill_switch = False
+    """Release only. The agent and autonomous mode stay as they are, and a halted stock desk stays halted."""
     record_event("KILL_SWITCH_RELEASED", {"bot_enabled": state.bot_enabled})
-    return {"kill_switch": False, "message": "Kill switch released. Autonomous mode remains off until explicitly re-enabled."}
+    state.kill_switch = False
+    return {"kill_switch": False, "message": "Kill switch released. " + (
+        "Autonomous mode stays off until you turn it on." if state.bot_enabled else "The agent is still off until you start it.")}
 
 @app.get("/api/candidates/export")
 def export_candidates():

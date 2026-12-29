@@ -25,7 +25,8 @@ class MarketSettings(BaseModel):
     daily_loss_limit: float = Field(gt=0)
     max_positions: int = Field(ge=1, le=10)
     max_entries_per_day: int = Field(ge=1, le=10)
-    strategy: Literal["MOMENTUM", "BREAKOUT"] = "MOMENTUM"
+    strategy: Literal["AUTO", "MOMENTUM", "BREAKOUT"] = "AUTO"  # AUTO: see selector.py
+    universe: Literal["ALL", "LIST"] | None = None  # None: the book's default (see Desk.settings)
     symbols: list[str] = Field(min_length=1, max_length=100)
 
     @field_validator("symbols")
@@ -52,6 +53,7 @@ class DeskSettings(BaseModel):
     max_drawdown: float = Field(default=5000, gt=0)
     max_cost_to_risk: float = Field(default=0.25, ge=0.02, le=0.5)
     slippage_bps: float = Field(default=5, ge=0, le=100)
+    max_stop_loss_pct: float = Field(default=20, ge=1, le=50)  # of the money used in a trade; a tighter stop still wins
     IN: MarketSettings = Field(default_factory=lambda: MarketSettings(
         capital=25000, risk_per_trade=500, daily_loss_limit=1000, max_positions=2,
         max_entries_per_day=2, symbols=INDIA_LIST))

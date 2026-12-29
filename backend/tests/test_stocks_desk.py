@@ -44,6 +44,7 @@ def trend(last: date, n=420, start=100.0, step=0.4, volume=1e6) -> list[Bar]:
 class FakeData:
     def __init__(self, clock):
         self.clock, self.bars, self.prices, self.age, self.error = clock, {}, {}, timedelta(seconds=5), None
+        self.previous = {}
 
     def configured(self):
         return None
@@ -54,7 +55,7 @@ class FakeData:
         return {s: [b for b in self.bars[s] if b.day <= end] for s in symbols if s in self.bars}
 
     def quotes(self, symbols):
-        return {s: Quote(self.prices[s], self.clock() - self.age, "test") for s in symbols if s in self.prices}
+        return {s: Quote(self.prices[s], self.clock() - self.age, "test", previous=self.previous.get(s)) for s in symbols if s in self.prices}
 
 
 class FakeFx:
@@ -75,7 +76,8 @@ class World:
         self.data["IN"].bars = {"AAA": trend(date(2027, 1, 4)), "BBB": trend(date(2027, 1, 4), step=0.2)}
         self.data["US"].bars = {"XYZ": trend(date(2027, 1, 4), start=20)}
         self.open_desk()
-        self.desk.update_settings({"IN": {"symbols": ["AAA", "BBB"]}, "US": {"symbols": ["XYZ"]}})
+        self.desk.update_settings({"IN": {"symbols": ["AAA", "BBB"], "universe": "LIST", "strategy": "MOMENTUM"},
+                                   "US": {"symbols": ["XYZ"], "universe": "LIST", "strategy": "MOMENTUM"}})
 
     def open_desk(self):
         self.desk = Desk(Store(self.path), self.data, self.fx, clock=lambda: self.now)
@@ -529,3 +531,90 @@ def test_dashboard_kill_switch_halts_the_desk(world, monkeypatch):
     world.desk.switch(True)
     assert TestClient(main.app).post("/api/kill-switch", json={}).status_code == 200
     assert world.desk.halted and not world.desk.is_on
+
+
+def test_a_suspended_stock_doesnt_stop_the_rest_of_the_market(world):
+    world.buy()
+    bars = world.data["IN"].bars
+    close = world.position()["last_close"]
+    bars["BBB"] = trend(date(2027, 1, 5), step=0.2)
+    world.go("2027-01-05T17:00:00+05:30")  # one late evening is only a delay, so wait
+    assert "scan" in world.alerts() and "noprice:AAA" not in world.alerts()
+    bars["BBB"] = trend(date(2027, 1, 6), step=0.2)
+    world.go("2027-01-06T17:00:00+05:30")
+    assert world.desk.store.one("SELECT 1 FROM scans WHERE session_day='2027-01-06'")
+    assert "noprice:AAA" in world.alerts() and "scan" not in world.alerts()
+    assert world.position()["last_close"] == close
+    bars["AAA"] = trend(date(2027, 1, 7), step=0.3)
+    bars["BBB"] = trend(date(2027, 1, 7), step=0.2)
+    world.go("2027-01-07T17:00:00+05:30")
+    assert "noprice:AAA" not in world.alerts() and world.position()["last_close"] != close
+
+
+def test_a_bonus_issue_pauses_the_position_but_a_crash_sells(world):
+    world.buy()
+    for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+        world.data["IN"].bars[s] = trend(date(2027, 1, 5), step=step)
+    world.go("2027-01-05T17:00:00+05:30")
+    close, stop = world.position()["last_close"], world.position()["stop"]
+    data = world.data["IN"]
+    data.prices["AAA"] = data.previous["AAA"] = close * 0.75  # 1:3 bonus: the exchange lowers the previous close too
+    world.go("2027-01-06T09:16:00+05:30")
+    assert data.prices["AAA"] < stop and "may be a split" in world.position()["frozen"]
+    world.desk.resolve_split("IN", "AAA", 1)  # you say it was no bonus: don't ask again today
+    data.prices["AAA"] = close * 0.74
+    world.go("2027-01-06T09:17:00+05:30")
+    assert world.position() is None or not world.position()["frozen"]
+
+
+def test_a_real_crash_still_hits_the_stop(world):
+    world.buy()
+    for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+        world.data["IN"].bars[s] = trend(date(2027, 1, 5), step=step)
+    world.go("2027-01-05T17:00:00+05:30")
+    close = world.position()["last_close"]
+    world.data["IN"].previous["AAA"], world.data["IN"].prices["AAA"] = close, close * 0.75
+    world.go("2027-01-06T09:16:00+05:30")
+    assert world.position() is None
+
+
+def test_a_passing_error_clears_when_the_next_cycle_works(world, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(world.desk, "_fund", lambda *a: 1 / 0)
+        world.go("2027-01-05T11:00:00+05:30")
+    assert "cycle" in world.alerts()
+    world.go("2027-01-05T11:01:00+05:30")
+    assert "cycle" not in world.alerts()
+
+
+def test_upstox_previous_close_comes_from_the_net_change():
+    from app.stocks.data import previous_close
+    assert previous_close({"last_price": 75.0, "net_change": -1.0}) == 76.0
+    assert previous_close({"last_price": 75.0}) is None
+
+
+@pytest.mark.parametrize("case", ["bonus", "bonus, bars already adjusted", "crash", "no bars"])
+def test_a_bonus_after_a_missed_scan(world, case):
+    world.buy()
+    data = world.data["IN"]
+    for day in (5, 6):
+        for s, step in (("AAA", 0.3), ("BBB", 0.2)):
+            data.bars[s] = trend(date(2027, 1, day), step=step)
+        if day == 5:
+            world.go("2027-01-05T17:00:00+05:30")
+    data.error = DataError("down")
+    world.go("2027-01-06T17:00:00+05:30")  # this scan fails
+    data.error = DataError("down") if case == "no bars" else None
+    close = data.bars["AAA"][-1].close
+    data.previous["AAA"] = close if case in ("crash", "no bars") else close * 0.75
+    if "adjusted" in case:
+        data.bars["AAA"] = [b._replace(open=b.open * .75, high=b.high * .75, low=b.low * .75, close=b.close * .75) for b in data.bars["AAA"]]
+    data.prices["AAA"] = close * 0.75
+    data.quotes = lambda symbols: {
+        s: Quote(data.prices[s], world.now, "test", previous=data.previous.get(s)) for s in symbols if s in data.prices}
+    world.desk._next_scan["IN"] = at("2027-01-08T00:00:00+05:30")
+    world.go("2027-01-07T09:16:00+05:30")
+    if case.startswith("bonus"):
+        assert "may be a split" in world.position()["frozen"]
+    else:
+        assert world.position() is None

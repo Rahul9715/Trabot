@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: automatic strategy choice
+- The stock desk chooses Momentum, Breakout or cash for each market once a month, from after-cost results over 36 months. It is the default on paper, and existing paper settings move to it once. Real money keeps its strategy, or copies the paper setting the first time a market is switched.
+- On the record so far, both markets start in cash. Test results are in `docs/STRATEGY_SELECTION.md`.
+- Each strategy has a daily try-out account, so its record keeps growing even when it isn't used.
+
+## Unreleased: scanner for all instruments
+- Added a Scanner tab (`backend/app/scanner/`, `/api/scanner`) covering every liquid NSE and US stock and every NSE option underlying. It trades on paper only.
+- Styles: intraday, stocks held for days (list only, because they lost money in tests), monthly momentum, and option debit spreads. Each has its own paper account and limits.
+- The Stocks tab checks every liquid stock on paper, not a fixed list of 35. The Options tab can analyse any NSE stock or index with options.
+- Fits a 1 GB server: the instrument list is read in pieces, and the Stocks tab and scanner share prices.
+- Tested the rules, and the stock desk's, on recent prices they had never seen. The stock desk's two strategies lost to buy-and-hold in India; see `docs/SCANNER.md`.
+- Stock desk fixes, for paper and real positions: a bonus issue pauses the position instead of selling it, a suspended stock no longer stops the rest of the market, and a passed error clears its alert.
+- The emergency kill switch halts the scanner too. `/api/health` reports `scanner_age_seconds`.
+
 ## Unreleased: real orders for the stock desk
 - The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
 - Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
@@ -7,12 +21,22 @@
 - Removed the old "Real money" pop-up, which only changed a label. The header now shows the stock desk's real state.
 - Limits reject Infinity and NaN.
 
+## Unreleased: stop-loss controls
+- The Dashboard has a maximum stop-loss (20% of the money used in a trade by default) and a button to turn stop-losses off for a session. Real money has its own, and turning it off needs an authenticator code.
+- The Dashboard's intraday paper trades now close at their stop. Before, the stop was only recorded.
+- The kill switch can be released before the agent is started. This doesn't start the agent.
+
 ## Unreleased: stock desk for India and the US
 - Added a paper desk for NSE and US stocks (`backend/app/stocks/`, Stocks tab, `/api/stocks`): daily momentum and breakout signals, approval or automatic mode, trailing stops, and per-market limits.
 - Orders, fills, cash and positions survive a restart and are checked against the fill history on start.
 - Rupee and dollar accounts are separate, with real broker charges, next-day settlement and a USD/INR rate.
 - Added a portfolio backtest that runs the same rules. Neither strategy showed a reliable edge; see `docs/STOCKS_DESK.md`.
 - The emergency kill switch also halts the stock desk. Live orders remain HTTP 501.
+
+## Unreleased: feed and intelligence look after themselves
+- The NSE price feed connects on start and reconnects by itself, using `UPSTOX_ANALYTICS_TOKEN`. Global intelligence refreshes by itself while the agent is on.
+- While NSE is closed, the feed check says so instead of flickering. READY now needs the market to be open, so an old price sent on connecting no longer counts as live.
+- The Upstox SDK skipped certificate checks on the price stream. Trabot now turns them on.
 
 ## 2.0.0 — Development milestone
 - Added SQLite append-only audit ledger with SHA-256 hash chaining and integrity verification endpoint.
@@ -23,6 +47,10 @@
 - Added one-click daily lock reset without erasing cumulative P&L or re-enabling autonomy.
 - Added dashboard light/dark theme and candidate/audit panels.
 - Live order route remains deliberately disabled.
+
+## Unreleased: trade alerts by email
+- The server can email you while a trade needs attention, through a second Healthchecks.io check (`HEALTHCHECK_TRADES_URL`).
+- VWAP now uses the shares traded between two prices. The volume was read from the wrong place, so it was a plain average.
 
 ## v2.1 (uncommitted dev build)
 - Research/intelligence now use SearXNG (docker, `SEARXNG_URL`) for evidence; synthesis via NVIDIA NIM (`NVIDIA_API_KEY`, OpenAI-compatible) with OpenAI fallback; sources-only mode when no LLM key.
