@@ -37,6 +37,8 @@ def book(path, *alerts, halt=None):
     ([("sell:TCS", "ERROR", 900, 900), ("gate", "ERROR", 1, 1)], None, "REAL MONEY: 2 open problems"),
     ([("quotes", "ERROR", 2, 0)], None, ""),                       # a blip
     ([("quotes", "ERROR", 12, 0)], None, "REAL MONEY: 1 open problem"),
+    ([("scan", "ERROR", 600, 5)], None, ""),                       # waiting for the evening's prices
+    ([("scan", "ERROR", 1000, 5)], None, "REAL MONEY: 1 open problem"),
     ([("cycle", "ERROR", 900, 600)], None, ""),                    # stopped long ago
     ([], "Halted by you", ""),
     ([], "Drawdown of ₹5,000 reached the ₹5,000 limit", "REAL MONEY: trading was halted automatically")])

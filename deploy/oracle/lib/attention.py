@@ -16,6 +16,7 @@ REAL = "stocks-live.db"
 # so a brief connection problem sends no email.
 LASTING = {"gate", "login", "audit", "calendar"}
 KEEPS_FAILING = timedelta(minutes=10)
+SCAN_KEEPS_FAILING = timedelta(hours=16)   # Upstox can publish a day's prices as late as 7 AM the next morning
 STILL_HAPPENING = timedelta(hours=1)
 OWN_HALTS = {"Halted by you", "Emergency kill switch pressed"}
 
@@ -23,7 +24,8 @@ OWN_HALTS = {"Halted by you", "Emergency kill switch pressed"}
 def counts(code: str, since: str, updated: str, now: datetime) -> bool:
     if ":" in code or code in LASTING:
         return True
-    return (now - datetime.fromisoformat(since) >= KEEPS_FAILING
+    limit = SCAN_KEEPS_FAILING if code == "scan" else KEEPS_FAILING
+    return (now - datetime.fromisoformat(since) >= limit
             and now - datetime.fromisoformat(updated) <= STILL_HAPPENING)
 
 
