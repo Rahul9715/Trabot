@@ -13,7 +13,7 @@ const EVIDENCE={
   INTRADAY:'About break-even in a small test (119 trades, 2023 to 2024). No proven edge.',
   SWING:'Lost money on unseen prices from 2022 to 2026.',
   SWING_US:'Lost money on unseen prices from 2018 to 2026.',
-  MONTHLY:'With the trailing stop it uses now, it lost 8% from Nov 2022 to Dec 2026, while a Nifty 50 fund made 46%. With a stop that stayed put, it made 43%.',
+  MONTHLY:'With the trailing stop and target it uses now, it lost 4% from Nov 2022 to Dec 2026, while a Nifty 50 fund made 46%. With a stop that stayed put and no target, it made 43%.',
   OPTIONS:'About break-even on Nifty from 2022 to 2026, with large swings. Not tested on stock options.',
 };
 const FIELDS=[['risk_per_trade','Risk per trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
