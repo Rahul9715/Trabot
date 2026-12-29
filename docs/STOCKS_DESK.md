@@ -22,7 +22,7 @@ USD/INR comes from [Frankfurter](https://frankfurter.dev/) and needs no key.
 
 **Indian prices in the evening:** Upstox adds a day's candle early the next morning. Until then, Trabot uses the finished session's open, high, low, last price and volume from Upstox's quotes. The last price can differ slightly from the official close, and the official candle replaces it at the next evening's check. If a stock's previous close doesn't match its last candle, as after a bonus issue, its price for the day stays missing. If you hold that stock, the check waits for the official candle.
 
-In **approval** mode you approve each trade. In **automatic** mode the desk approves its own trades within your limits. If a scan can't get complete prices, it retries every 15 minutes. After 60 minutes, unfilled trades expire.
+In **approval** mode you approve each trade. In **automatic** mode the desk approves its own trades within your limits. On paper, switching to automatic also approves trades that are already waiting. With real money, those still need your approval. If you change limits, the quantities of waiting trades follow at the next check, but never grow past what you approved. If a scan can't get complete prices, it retries every 15 minutes. After 60 minutes, unfilled trades expire.
 
 **Strategies** (long only, daily bars):
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
@@ -58,7 +58,7 @@ All are editable in the Stocks tab. Every new trade stops after a ₹5,000 fall 
 ### Stop-loss controls (Dashboard tab)
 
 - **Maximum stop-loss** is 20% below the highest price since the purchase by default, and can be 1% to 50%. The stop is the strategy's own or this maximum, whichever is closer.
-- **Target** is 5 times the planned loss by default. 0 means no target. A change applies to new trades.
+- **Target** is 5 times the planned loss by default. 0 means no target, otherwise it must be at least 1. A change applies to new trades.
 - A changed maximum also applies to open positions, so lowering it can sell one at the next price.
 - At 20% it rarely matters: in the India backtest from November 2022 to December 2026 it changed no trade. The strategies' own stops were closer.
 - A maximum closer than the strategy's stop also changes the size of new trades, because risk per trade stays the same in rupees. Very low values make most trades fail the cost check.
