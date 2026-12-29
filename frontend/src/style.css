@@ -190,3 +190,18 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .scan-styles .panel{margin:0}
 .scan-evidence{font-size:12px;line-height:1.5}
 .scan-pick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+
+/* Decisions tab. Chart colours are checked for colour blindness in both themes. */
+:root{--taken:#338ced;--skipped:#e76624;--waiting:#00a888;--loss:#eb6263}
+:root[data-theme="light"]{--taken:#257de0;--skipped:#f47230;--waiting:#00b894;--loss:#ec4647}
+.decisions .filter-row{border:0;padding-top:0}
+.day-chart svg{width:100%;height:auto;display:block}.day-chart text{fill:var(--muted);font-size:11px}
+.grid-line{stroke:var(--border);stroke-width:1}
+.seg.taken{fill:var(--taken)}.seg.skipped{fill:var(--skipped)}.seg.waiting{fill:var(--waiting)}
+.hit{fill:transparent;outline:none}.hit.on{fill:var(--text);opacity:.07}
+.chart-legend{display:flex;gap:16px;font-size:12px;margin-bottom:8px}.chart-legend span{display:inline-flex;align-items:center;gap:6px}
+.key{width:10px;height:10px;border-radius:3px}.key.taken,.count-bar .taken{background:var(--taken)}.key.skipped,.count-bar .skipped{background:var(--skipped)}.key.waiting{background:var(--waiting)}
+.chart-note{margin:8px 0 0;min-height:18px}
+.reasons td{vertical-align:middle}.reasons td:last-child{min-width:220px}.decisions ul{font-size:13px}.count-bar{display:flex;align-items:center;gap:8px;min-width:120px}.count-bar i{height:12px;min-width:2px;border-radius:0 4px 4px 0}
+.result-bar{display:grid;grid-template-columns:70px 70px auto;align-items:center}.result-bar .half{height:12px;display:flex}.result-bar .left{justify-content:flex-end;border-right:1px solid var(--muted)}
+.result-bar i{height:12px;min-width:2px}.result-bar .left i{background:var(--loss);border-radius:4px 0 0 4px}.result-bar .right i{background:var(--taken);border-radius:0 4px 4px 0}.result-bar span{padding-left:8px}

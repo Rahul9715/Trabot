@@ -1,0 +1,166 @@
+{
+ "IN": {
+  "through": "2026-12-23",
+  "lessons": {
+   "BREAKOUT:JUMPY": {
+    "status": "USED",
+    "since": "2026-12-23",
+    "evidence": {
+     "trades": 3163,
+     "others": 3333,
+     "average": -0.2302,
+     "other_average": 0.0583,
+     "weeks": 171,
+     "t": 3.9699,
+     "enough": true,
+     "passed": true
+    }
+   },
+   "BREAKOUT:NARROW": {
+    "status": "OPEN",
+    "since": "2026-12-23",
+    "evidence": {
+     "trades": 1474,
+     "others": 5022,
+     "average": -0.091,
+     "other_average": -0.0796,
+     "weeks": 65,
+     "t": 0.2563,
+     "enough": true,
+     "passed": false
+    }
+   },
+   "SQUEEZE:JUMPY": {
+    "status": "OPEN",
+    "since": "2026-12-23",
+    "evidence": {
+     "trades": 109,
+     "others": 1632,
+     "average": -0.07,
+     "other_average": -0.0671,
+     "weeks": 64,
+     "t": -0.3848,
+     "enough": true,
+     "passed": false
+    }
+   },
+   "SQUEEZE:NARROW": {
+    "status": "OPEN",
+    "since": "2026-12-23",
+    "evidence": {
+     "trades": 331,
+     "others": 1410,
+     "average": 0.205,
+     "other_average": -0.1312,
+     "weeks": 53,
+     "t": -0.819,
+     "enough": true,
+     "passed": false
+    }
+   },
+   "SURGE:JUMPY": {
+    "status": "NOTICED",
+    "since": "2026-12-23",
+    "evidence": {
+     "trades": 5026,
+     "others": 4870,
+     "average": -0.1953,
+     "other_average": -0.089,
+     "weeks": 570,
+     "t": 2.3204,
+     "enough": true,
+     "passed": true
+    }
+   }
+  }
+ },
+ "US": {
+  "through": "2026-12-10",
+  "lessons": {
+   "BREAKOUT:JUMPY": {
+    "status": "OPEN",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 4106,
+     "others": 7828,
+     "average": -0.1705,
+     "other_average": -0.2064,
+     "weeks": 346,
+     "t": 1.0103,
+     "enough": true,
+     "passed": false
+    }
+   },
+   "BREAKOUT:STRETCHED": {
+    "status": "USED",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 2671,
+     "others": 9263,
+     "average": -0.2255,
+     "other_average": -0.185,
+     "weeks": 335,
+     "t": 2.5786,
+     "enough": true,
+     "passed": true
+    }
+   },
+   "STEADY:WEAK": {
+    "status": "OPEN",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 1520,
+     "others": 0,
+     "average": -0.1687,
+     "other_average": null,
+     "weeks": 143,
+     "t": -3.7627,
+     "enough": true,
+     "passed": false
+    }
+   },
+   "MOMENTUM:STRETCHED": {
+    "status": "NOTICED",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 2348,
+     "others": 2861,
+     "average": -0.1966,
+     "other_average": -0.109,
+     "weeks": 585,
+     "t": 2.1857,
+     "enough": true,
+     "passed": true
+    }
+   },
+   "SQUEEZE:JUMPY": {
+    "status": "NOTICED",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 832,
+     "others": 6559,
+     "average": -0.2111,
+     "other_average": -0.1691,
+     "weeks": 351,
+     "t": 2.1789,
+     "enough": true,
+     "passed": true
+    }
+   },
+   "SQUEEZE:STRETCHED": {
+    "status": "NOTICED",
+    "since": "2026-12-10",
+    "evidence": {
+     "trades": 249,
+     "others": 7142,
+     "average": -0.5325,
+     "other_average": -0.1613,
+     "weeks": 178,
+     "t": 2.9682,
+     "enough": true,
+     "passed": true
+    }
+   }
+  }
+ }
+}

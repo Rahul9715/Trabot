@@ -28,6 +28,8 @@ The **Stocks** tab paper-trades NSE and US stocks from daily signals, with its o
 
 The **Scanner** tab checks every liquid NSE and US stock and every NSE option underlying for intraday, short-term and option setups, and trades them with paper money only. What it covers and how each rule did in tests is in [docs/SCANNER.md](docs/SCANNER.md).
 
+The **Decisions** tab shows which potential trades were taken or skipped, why, what the skipped ones would have made, and what Trabot learned from them. See [docs/SKIPPED_TRADES.md](docs/SKIPPED_TRADES.md).
+
 ## Local setup
 
 Backend (Python 3.10+):
