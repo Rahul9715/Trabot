@@ -210,7 +210,7 @@ function LivePanel({d,act,busy,call,setErr,setView}){
       </div>
       {!m.active&&m.positions>0&&<p className="red small">You still hold {m.positions} real position{m.positions===1?'':'s'} here. {live.allowed&&live.login_until?'Stops are still running.':'Stops are NOT running.'}</p>}
       {asking===c&&!m.active&&(live.blockers.length>0?<><p className="small">Before you can switch {NAMES[c]}:</p><ul className="small">{live.blockers.map(b=><li key={b}>{b}</li>)}</ul></>:<>
-        <p className="small">Trabot will send real {NAMES[c]} orders to your Upstox account. You can lose this money, and neither strategy beat simply holding the same stocks in the backtests.
+        <p className="small">Trabot will send real {NAMES[c]} orders to your Upstox account. You can lose this money, and no strategy beat simply holding the same stocks in the backtests.
           The real-money desk goes to approval mode{m.used?'':', with your paper limits for this market'}. One buy can't exceed {money(live.max_order_inr)}, with at most {live.max_buys_per_day} buys in 24 hours across both markets.</p>
         <label className="small">Type REAL MONEY to confirm <input value={typed} onChange={e=>setTyped(e.target.value)}/></label>{' '}
         <button className="danger" disabled={busy||typed!=='REAL MONEY'} onClick={()=>toReal(c)}>Use real money for {NAMES[c]}</button>{' '}
