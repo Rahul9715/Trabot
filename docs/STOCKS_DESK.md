@@ -26,13 +26,15 @@ In **approval** mode you approve each trade. In **automatic** mode the desk appr
 
 **Strategies** (long only, daily bars):
 - **Momentum leaders:** up over six months, above the 50-day and 200-day averages, ranked by gain per unit of volatility. Exits below the 100-day average or at the stop.
+- **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
 - **Steady climbers:** the calmest stocks that rose at least 5% in six months. Wider stops, and the same exit as Momentum.
 - **Dip in an uptrend:** a sharp two-day fall in a stock above its 200-day average. Sells on the bounce, or after 10 sessions.
 - **Quiet base breakout:** a 20-day high after a spell of unusually small daily moves. Exits below the 50-day average.
 - **Big move on heavy volume:** up at least 4% on three times its usual volume, closing near the high. Sells after 40 sessions at the latest.
 
-None of the last four beat cash after costs on past prices ([STRATEGY_SELECTION.md](STRATEGY_SELECTION.md)).
-- **Trend breakout:** closes above the 55-day high on at least 1.3 times normal volume, above the 200-day average.
+- **Nifty 50 fund** (India, paper only): holds NIFTYBEES, a fund that owns the whole Nifty 50, for as long as it is chosen. Also in weak markets. Its stop is 20% below its highest close.
+
+None of the stock strategies beat cash after costs on past prices ([STRATEGY_SELECTION.md](STRATEGY_SELECTION.md)).
 
 **Which strategy:** every evening each strategy puts forward its best trade. By default Trabot only trades the strategies that qualified for the month, best first, or stays in cash when none has a good enough record. See [STRATEGY_SELECTION.md](STRATEGY_SELECTION.md).
 

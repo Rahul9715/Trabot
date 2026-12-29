@@ -7,7 +7,7 @@ import pytest
 from app import audit
 from app.stocks import selector, tryouts
 from app.stocks.costs import order_charges
-from app.stocks.strategies import STRATEGIES, Bar, Entry
+from app.stocks.strategies import STOCK_STRATEGIES, STRATEGIES, Bar, Entry, names_for
 from tests.test_live_orders import w  # noqa: F401
 from tests.test_stocks_desk import trend, world  # noqa: F401
 
@@ -46,7 +46,7 @@ def test_the_choice_never_reads_the_month_it_is_for():
 def test_the_shipped_record_covers_every_strategy_and_a_full_window():
     for code in ("IN", "US"):
         kept = selector.shipped()[code]
-        assert set(kept["strategies"]) == set(STRATEGIES)
+        assert set(kept["strategies"]) == set(names_for(code))
         for months in kept["strategies"].values():
             assert set(selector.months_before("2027-01", selector.MONTHS)) <= set(months)
             assert all(abs(m[0]) < 0.5 and 0 <= m[2] <= m[1] and m[3] >= 0 >= m[4] for m in months.values())

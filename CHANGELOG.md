@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: a plain Nifty 50 fund as a seventh option
+- India's automatic choice can now pick NIFTYBEES, a fund that owns the whole Nifty 50, on paper only. It is held for as long as it is chosen, also in weak markets.
+- It must pass the same rule as the strategies. On the record to December 2026 it doesn't: +22% against +18% for a deposit over 36 months, which is too close to call. India stays in cash.
+- With seven options, the lead needed in India goes up from 1.59 to 1.66 standard errors.
+
 ## Unreleased: skipped trades are logged, followed and learned from
 - A new **Decisions** tab charts how many potential trades Trabot found, took and skipped, why it skipped them, and what they would have made after costs.
 - After every close, Trabot tests a fixed list of changes to its own choices on those results. A change must pass twice, the second time only on later trades, and is dropped when later trades no longer agree. The tab lists each change.
