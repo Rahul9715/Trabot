@@ -26,13 +26,14 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
-from . import chances, fund, lessons, selector, tryouts
+from . import chances, events, fund, holidays, lessons, selector, tryouts
 from .data import DataError, Quote
 from .markets import MARKETS, CalendarError, Market, Session
-from .settings import DeskSettings
+from .settings import MAX_DRAWDOWN_SHARE, DeskSettings
 from .sizing import size_position
 from .store import Store, utcnow
-from .strategies import STRATEGIES, Entry, find_entry, market_healthy, names_for, should_exit, sma, trailing_stop
+from .strategies import (STRATEGIES, TARGET_R, Entry, find_entry, market_healthy, names_for, raise_stop, should_exit, sma,
+                         trailing_stop)
 
 log = logging.getLogger("trabot.stocks")
 
@@ -76,6 +77,8 @@ class Desk:
             c.executescript(chances.SCHEMA)
         self._next_scan: dict[str, datetime] = {}
         self._looked: dict[tuple, tuple] = {}
+        self.events = events.Watch(store, data, clock)
+        holidays.load(store)
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
         saved = store.get("settings")
         if self.book == "PAPER" and saved and not store.get("auto_strategy"):
@@ -98,20 +101,45 @@ class Desk:
         saved = self.store.get("settings") or DeskSettings().model_dump()
         for code in MARKETS:
             saved[code]["universe"] = saved[code].get("universe") or self.default_universe
+        if 0 < saved.get("target_r", 0) < 1:  # an older version allowed this; it must not stop the desk from loading
+            saved["target_r"] = 1.0
         return DeskSettings.model_validate(saved)
 
     def update_settings(self, changes: dict) -> DeskSettings:
         with self.store.tx():
             old, new = self.settings, self.settings.patched(changes)
-            self._event("STOCKS_SETTINGS_CHANGED", {"changes": changes}, actor="user")
+            # Only when the fall changes or capital goes down, so a value saved by an older version blocks nothing else.
+            loosened = new.max_drawdown != old.max_drawdown or any(
+                new.market(c).capital < old.market(c).capital for c in MARKETS)
+            if loosened and new.max_drawdown > (most := self.most_drawdown(new)):
+                raise ValueError(f"The fall that halts everything can't be more than ₹{most:,.0f}, which is "
+                                 f"{MAX_DRAWDOWN_SHARE:.0%} of the {'capital on real money' if self.book == 'LIVE' else 'capital of both markets'}")
             self.store.put("settings", new.model_dump())
             for code in MARKETS:
                 self._fund(code, new.market(code).capital)
-                if new.market(code) != old.market(code):
+                before, after = old.market(code), new.market(code)
+                if not after.enabled and before.enabled:
+                    self._cancel_open("New trades are off for this market", code)
+                elif any(getattr(before, k) != getattr(after, k) for k in ("strategy", "universe", "symbols")):
+                    self._cancel_open("Your choice of strategy or stocks changed", code)  # the scan below plans again
+                if after != before or any(getattr(old, k) != getattr(new, k) for k in ("max_cost_to_risk", "max_stop_loss_pct")):
                     self._rescan(code)
             if new.mode == "SEMI" and old.mode == "AUTO":
                 self._set_status("APPROVED", "PROPOSED", "Switched to approval mode")
+            elif new.mode == "AUTO" and old.mode == "SEMI" and self.book == "PAPER":
+                # Real trades that were already waiting still need your approval.
+                self._set_status("PROPOSED", "APPROVED", "Switched to automatic mode")
+            # Last, so a refused change isn't recorded. If this fails, nothing above is kept.
+            self._event("STOCKS_SETTINGS_CHANGED", {"changes": changes}, actor="user")
             return new
+
+    def _capital_markets(self) -> list[str]:
+        return list(MARKETS)
+
+    def most_drawdown(self, settings: DeskSettings | None = None) -> float:
+        """The largest fall that may be set as the overall halt."""
+        s = settings or self.settings
+        return MAX_DRAWDOWN_SHARE * sum(s.market(c).capital for c in self._capital_markets())
 
     @property
     def is_on(self) -> bool:
@@ -165,8 +193,9 @@ class Desk:
             self.store.run("UPDATE positions SET exit_reason=NULL WHERE exit_reason LIKE 'Stop hit%'")
 
     def stop_price(self, p: dict) -> float:
-        """The strategy's stop, or the maximum stop-loss if that is closer to the entry."""
-        return max(p["stop"], p["entry"] * (1 - self.settings.max_stop_loss_pct / 100))
+        """The trailing stop, or the maximum stop-loss if that is closer. Both are measured from the highest price
+        since the purchase (high_close), so they only move up."""
+        return max(p["stop"], p["high_close"] * (1 - self.settings.max_stop_loss_pct / 100))
 
     def _rescan(self, code: str) -> None:
         """Repeat the latest scan, so a change applies to the next session instead of the one after."""
@@ -199,8 +228,8 @@ class Desk:
         self._set_status("APPROVED", "CANCELLED", note, code)
 
     def _set_status(self, old: str, new: str, note: str, code: str | None = None) -> None:
-        self.store.run("UPDATE orders SET status=?, note=?, updated_at=? WHERE status=? AND market=COALESCE(?,market)",
-                       new, note, utcnow(), old, code)
+        self.store.run("UPDATE orders SET status=?, asked=(status='PROPOSED'), note=?, updated_at=? "
+                       "WHERE status=? AND market=COALESCE(?,market)", new, note, utcnow(), old, code)
 
     def decide(self, order_id: str, approve: bool) -> dict:
         order = self.store.one("SELECT * FROM orders WHERE id=?", order_id)
@@ -208,6 +237,10 @@ class Desk:
             raise DeskError("That order doesn't exist.")
         if approve and not self.enters(order["market"]):
             raise DeskError("This book isn't taking new trades in that market. Turn the desk on first.")
+        if approve and not self.settings.market(order["market"]).enabled:
+            raise DeskError("Looking for new trades is off for that market. Turn it on in the limits first.")
+        if approve and self.store.get(f"lock:{order['market']}") == order["session_day"]:
+            raise DeskError("The daily loss limit was reached, so there are no new trades in that market today.")
         self._event("STOCKS_ORDER_APPROVED" if approve else "STOCKS_ORDER_DECLINED",
                      {"symbol": order["symbol"]}, actor="user", entity_id=order_id)
         # An approved order can still be declined until it fills.
@@ -228,7 +261,7 @@ class Desk:
         self.store.run("UPDATE positions SET exit_reason='Closed by you' WHERE market=? AND symbol=?",
                        market, symbol)
 
-    def resolve_split(self, market: str, symbol: str, ratio: float) -> None:
+    def resolve_split(self, market: str, symbol: str, ratio: float, by: str = "user") -> None:
         """Unfreeze a position after a suspected split. ratio is new shares per old share; 1 means no split."""
         with self.lock:
             p = self._position(market, symbol)
@@ -240,11 +273,11 @@ class Desk:
             if qty <= 0:
                 raise DeskError("That ratio leaves no whole shares.")
             price = self.store.get(f"suspect:{market}:{symbol}", p["mark"])
-            self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor="user")
+            self._event("STOCKS_SPLIT_RESOLVED", {"market": market, "symbol": symbol, "ratio": ratio}, actor=by)
             with self.store.tx() as c:
                 c.execute("UPDATE positions SET qty=?, entry=entry/?, stop=stop/?, high_close=high_close/?, "
-                          "last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
-                          (qty, ratio, ratio, ratio, price, price, market, symbol))
+                          "target=target/?, last_close=?, mark=?, frozen=NULL WHERE market=? AND symbol=?",
+                          (qty, ratio, ratio, ratio, ratio, price, price, market, symbol))
                 if qty != p["qty"]:
                     c.execute("INSERT INTO splits (market,symbol,qty_delta,ratio,at) VALUES (?,?,?,?,?)",
                               (market, symbol, qty - p["qty"], ratio, utcnow()))
@@ -270,6 +303,9 @@ class Desk:
             return True
         saved = self.store.get("fx")
         return bool(saved) and self.clock().date() - datetime.fromisoformat(saved["day"]).date() <= FX_MAX_AGE
+
+    def fresh_fx(self, code: str) -> float | None:
+        return self.fx_rate(code) if self._fx_fresh(code) else None
 
     def _refresh_fx(self) -> None:
         now = self.clock()
@@ -337,6 +373,7 @@ class Desk:
                     self.store.alert(code, "setup", missing, "SETUP")
                     return
                 self.store.clear(code, "setup")
+                holidays.refresh(self.store, self.data[code], code, self.clock())
                 session = market.current_session(self.clock())
                 self.store.clear(code, "calendar")
             except CalendarError as e:
@@ -349,12 +386,19 @@ class Desk:
             # Separate steps, so a failed scan can never stop position protection.
             for name, step in (("quotes", lambda: self._trade(market, session) if session else None),
                                ("scan", lambda: self._scan_if_due(market)),
-                               ("orders", lambda: self._expire(market))):
+                               ("orders", lambda: self._expire(market)),
+                               ("events", lambda: self._read_events(code))):
                 try:
                     if step() is not False:  # False: still waiting to retry, so keep the alert
                         self.store.clear(code, name)
                 except Exception as e:
                     self._fail(code, name, e)
+
+    def _read_events(self, code: str) -> bool:
+        held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
+        keys = self.data[code].keys() if held and hasattr(self.data[code], "keys") else {}
+        self.events.check(code, {s: keys.get(s, s) for s in held})
+        return False  # it sets and clears its own warning
 
     def _fail(self, code: str, step: str, error: Exception) -> None:
         if not isinstance(error, DataError):
@@ -381,6 +425,7 @@ class Desk:
         if self.store.one("SELECT 1 FROM scans WHERE market=? AND session_day=?", market.code, done.day.isoformat()):
             return None
         self._next_scan[market.code] = now + SCAN_RETRY
+        settings = self.settings
         symbols = self._symbols(market, done)
         if symbols is None:
             self._next_scan.pop(market.code)
@@ -392,9 +437,9 @@ class Desk:
                     return False
             except Exception:  # the record can wait; stops and exits can't
                 log.exception("Catching up the try-outs failed for %s", market.code)
-        self._scan(market, done, symbols)
+        planned = self._scan(market, done, symbols, settings)
         self._next_scan.pop(market.code, None)
-        return None
+        return None if planned else False
 
     def _symbols(self, market: Market, done: Session) -> list[str] | None:
         """The stocks to scan, or None to look again on the next cycle."""
@@ -445,15 +490,15 @@ class Desk:
         return self.store.get(f"lessons:{code}") or lessons.shipped().get(code, {}).get("lessons", {})
 
     @staticmethod
-    def _rules(code: str, strategy: str) -> chances.Rules:
+    def _rules(code: str, strategy: str, target_r: float = TARGET_R) -> chances.Rules:
         s = STRATEGIES[strategy]
         return chances.Rules(lambda bars, stop, high, opened: (*trailing_stop(bars, s, stop, high), should_exit(bars, s, opened)),
-                             lambda side, price, qty: order_charges(code, side, price, qty))
+                             lambda side, price, qty: order_charges(code, side, price, qty), target_r)
 
     def _follow(self, market: Market, done: Session, bars: dict) -> list[dict]:
         """Every unfinished potential trade, moved on to this session. Worked out before the transaction."""
         return [chances.follow(x, [b for b in bars.get(x["symbol"]) or [] if b.day <= done.day], done.day,
-                               self._rules(market.code, x["strategy"]))
+                               self._rules(market.code, x["strategy"], self.settings.target_r))
                 for x in self.store.all("SELECT * FROM chances WHERE source=? AND market=? AND status IN ('WAITING','OPEN') "
                                         "AND signal_day<?", self.source, market.code, done.day.isoformat())]
 
@@ -508,11 +553,16 @@ class Desk:
     def _learn(self, market: Market, today) -> None:
         """Test the lessons on every potential trade so far. A change is written to the audit ledger first, or not made."""
         code, old = market.code, self.lessons(market.code)
-        rows = self.store.all("SELECT strategy, signal_day, risked, traits FROM chances WHERE source=? AND market=? AND "
-                              "again=0 AND risked IS NOT NULL AND signal_day<=?", self.source, code,
+        # A trade that was really made counts with its real result, unless you closed it yourself.
+        rows = self.store.all("SELECT c.strategy, c.signal_day, c.traits, COALESCE((SELECT SUM(t.net)/SUM(t.entry*t.qty)*"
+                              "COALESCE(c.entry,c.limit_price)/c.stop_distance FROM trades t WHERE c.ref IS NOT NULL AND t.market=c.market AND t.symbol=c.symbol "
+                              "AND t.strategy=c.strategy AND substr(t.opened_at,1,10)=c.session_day AND t.reason!='Closed by you' "
+                              "AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.market=t.market AND p.symbol=t.symbol AND "
+                              "p.opened_at=t.opened_at)), c.risked) risked FROM chances c WHERE c.source=? AND c.market=? AND "
+                              "c.again=0 AND c.signal_day<=?", self.source, code,
                               (today - timedelta(days=SETTLE_DAYS)).isoformat())
         seen = [lessons.Seen(x["strategy"], date.fromisoformat(x["signal_day"]), x["risked"], t["weak"], t)
-                for x in rows if x["strategy"] in STRATEGIES for t in [json.loads(x["traits"])]]
+                for x in rows if x["risked"] is not None and x["strategy"] in STRATEGIES for t in [json.loads(x["traits"])]]
         new, changes = lessons.learn(old, seen, today)
         if changes:
             self._event("STOCKS_LESSONS_CHANGED", {"market": code, "changes": changes})
@@ -606,8 +656,9 @@ class Desk:
             self.store.put(f"choice:{code}", new)
         return new["order"]
 
-    def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
-        code, cfg = market.code, self.settings.market(market.code)
+    def _scan(self, market: Market, done: Session, symbols: list[str], settings: DeskSettings) -> bool:
+        """False if your settings changed while prices were read. The next cycle then plans again with the new ones."""
+        code, cfg = market.code, settings.market(market.code)
         held = {p["symbol"]: p for p in self.store.all("SELECT * FROM positions WHERE market=?", code)}
         tried = [*(self._tried(code) if cfg.universe == "ALL" and self.runs_tryouts else []), *self._followed(code)]
         if code == "IN" and self.buys_funds and cfg.strategy in ("AUTO", fund.NAME):
@@ -648,6 +699,8 @@ class Desk:
         signals = {n: kept.get(n, []) if healthy or STRATEGIES[n].fund else [] for n in STRATEGIES}
         followed = self._follow(market, done, bars)
         with self.store.tx() as c:
+            if self.settings != settings:
+                return False
             for sym, p in held.items():
                 if sym in ready:
                     self._update_position(c, market, p, ready[sym])
@@ -667,6 +720,7 @@ class Desk:
                 "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}, {})
             if names == [fund.NAME] and not self.buys_funds:
                 outcome["note"] = "The choice is the Nifty 50 fund, which is only traded on paper for now"
+            self._drop_unplanned(c, code, nxt.day.isoformat(), decided, outcome.get("note"))
             plans = self._plans(market, cfg, {n: [x for x in v if x[0] not in held] for n, v in signals.items()},
                                 nxt.day.isoformat()[:7], names)
             if logs:
@@ -695,6 +749,7 @@ class Desk:
                 self._learn(market, done.day)
             except Exception:  # what it learned can wait for the next evening
                 log.exception("Learning from potential trades failed for %s", code)
+        return True
 
     def _fund_signal(self, code: str, bars: dict, done: Session, nxt: Session) -> list:
         """The fund can be bought every evening, but not again in a month in which it was sold."""
@@ -734,17 +789,23 @@ class Desk:
             self._freeze(p, last)
             return
         strategy = STRATEGIES[p["strategy"]]
-        stop, high = trailing_stop(bars, strategy, p["stop"], p["high_close"])
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"]))
+        # Live prices already raise the stop. The bar adds highs that were missed, except from before the purchase.
+        stop, high = raise_stop(p["stop"], p["high_close"], last if bars[-1].day <= opened else bars[-1].high)
         c.execute("UPDATE positions SET stop=?, high_close=?, last_close=?, exit_reason=COALESCE(exit_reason,?) "
                   "WHERE market=? AND symbol=?",
-                  (stop, high, last, should_exit(bars, strategy, market.local_date(datetime.fromisoformat(p["opened_at"]))), market.code, p["symbol"]))
+                  (stop, high, last, should_exit(bars, strategy, opened), market.code, p["symbol"]))
 
     def _sized(self, market: Market, cfg, e, account: dict):
         """Sized on total equity; settled cash is checked again when the order fills."""
         desk = self.settings
         return size_position(market, e.close, min(e.stop_distance, e.close * desk.max_stop_loss_pct / 100),
                              cfg.risk_per_trade / self.fx_rate(market.code), account["equity"],
-                             account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
+                             self._most_value(cfg, account), desk.max_cost_to_risk, desk.slippage_bps)
+
+    def _most_value(self, cfg, account: dict) -> float:
+        """The most money in one trade, in local currency."""
+        return account["equity"] / cfg.max_positions
 
     def _plans(self, market: Market, cfg, signals: dict, month: str, names: list[str]) -> list[dict]:
         """Each strategy's best trade for the next session, side by side. Only the ones in `names` may be traded.
@@ -803,9 +864,16 @@ class Desk:
                 "INSERT INTO orders (id,idem_key,market,symbol,side,qty,limit_price,status,strategy,"
                 "signal_day,session_day,stop_distance,score,rationale,created_at,updated_at) "
                 "VALUES (?,?,?,?,'BUY',?,?,?,?,?,?,?,?,?,?,?) "
-                # A repeat scan revives only orders that a switch-off or halt cancelled.
-                "ON CONFLICT(idem_key) DO UPDATE SET status=excluded.status, qty=excluded.qty, note='', "
-                "updated_at=excluded.updated_at WHERE orders.status='CANCELLED'",
+                # A repeat scan revives cancelled orders: after a switch-off, a halt or a change of settings. It
+                # brings waiting ones up to date, but in approval mode never makes a trade larger than you approved.
+                "ON CONFLICT(idem_key) DO UPDATE SET "
+                # A real trade that was waiting for your approval when it was cancelled still needs it.
+                "status=CASE WHEN orders.status!='CANCELLED' THEN orders.status "
+                f"WHEN {int(self.book == 'LIVE')} AND COALESCE(orders.asked,1) THEN 'PROPOSED' ELSE excluded.status END, "
+                "qty=CASE WHEN orders.status='APPROVED' AND excluded.status='PROPOSED' THEN MIN(orders.qty,excluded.qty) "
+                "ELSE excluded.qty END, note='', "
+                "limit_price=excluded.limit_price, strategy=excluded.strategy, stop_distance=excluded.stop_distance, "
+                "score=excluded.score, rationale=excluded.rationale, updated_at=excluded.updated_at WHERE orders.status IN ('CANCELLED','PROPOSED','APPROVED')",
                 (uuid.uuid4().hex, f"{market.code}:{symbol}:{e.signal_day}:BUY", market.code, symbol, size.qty,
                  round(e.limit, 2), "APPROVED" if desk.mode == "AUTO" else "PROPOSED", e.strategy,
                  e.signal_day.isoformat(), nxt.day.isoformat(), e.stop_distance, e.score, e.rationale,
@@ -813,6 +881,17 @@ class Desk:
             planned.add(symbol)
             decided[key] = "PLANNED", ""
         return {"proposed": proposed, "refused": dict(list(refused.items())[:10])}, decided
+
+    @staticmethod
+    def _drop_unplanned(c, code: str, day: str, decided: dict, note: str | None) -> None:
+        """Cancel waiting trades that this scan no longer plans, so you can't approve numbers your limits refuse."""
+        planned = {s for (_, s), (what, _) in decided.items() if what == "PLANNED"}
+        why = {s: text for (_, s), (what, text) in decided.items() if what != "PLANNED" and text}
+        for o in c.execute("SELECT id, symbol FROM orders WHERE market=? AND session_day=? AND side='BUY' AND status IN "
+                           "('PROPOSED','APPROVED')", (code, day)).fetchall():
+            if o["symbol"] not in planned:
+                c.execute("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note=?, updated_at=? WHERE id=?",
+                          (why.get(o["symbol"]) or note or "No longer planned with your current settings", utcnow(), o["id"]))
 
     # ── trading: fresh quotes -> marks, exits, entries, limits ──────────────
     def _trade(self, market: Market, session: Session) -> None:
@@ -852,19 +931,40 @@ class Desk:
             self.store.alert(code, f"unprotected:{symbol}", f"{symbol} stop can't be checked: {problem}", "ERROR")
             return
         self.store.clear(code, f"unprotected:{symbol}")
-        if p["frozen"]:
-            self.store.put(f"suspect:{code}:{symbol}", q.price)
+        listed = self._listed_split(market, p, q)
+        if p["frozen"] or listed or abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
+            if p["frozen"]:
+                self.store.put(f"suspect:{code}:{symbol}", q.price)
+            else:
+                self._freeze(p, q.price)
+            if listed:
+                self._explain_split(market, p, *listed)
             return
-        if abs(q.price / p["last_close"] - 1) > JUMP or self._adjusted(market, p, q):
-            self._freeze(p, q.price)
-            return
-        self.store.run("UPDATE positions SET mark=?, mark_at=? WHERE market=? AND symbol=?",
-                       q.price, q.at.isoformat(), code, symbol)
+        p["stop"], p["high_close"] = raise_stop(p["stop"], p["high_close"], q.price)
+        self.store.run("UPDATE positions SET mark=?, mark_at=?, stop=MAX(stop,?), high_close=MAX(high_close,?) "
+                       "WHERE market=? AND symbol=?", q.price, q.at.isoformat(), p["stop"], p["high_close"], code, symbol)
         reason, stop = p["exit_reason"], self.stop_price(p)
         if not reason and q.price <= stop and not self.stops_off_until:
             reason = f"Stop hit at {stop:.2f}"
+        elif not reason and p["target"] and q.price >= p["target"]:
+            reason = f"Target reached at {p['target']:.2f}"
         if reason:
             self._sell(market, p, q, reason)
+
+    def _listed_split(self, market: Market, p: dict, q: Quote) -> tuple[float, str] | None:
+        """A bonus or split that the exchange lists and that fits the price."""
+        code, symbol = market.code, p["symbol"]
+        checked = self.store.get(f"checked:{code}:{symbol}") or ""
+        scanned = "" if p["frozen"] else self.store.one("SELECT MAX(session_day) d FROM scans WHERE market=?", code)["d"] or ""
+        opened = market.local_date(datetime.fromisoformat(p["opened_at"]))
+        return self.events.split(code, symbol, opened, max(checked, scanned) or None, p["last_close"], q.price, q.previous)
+
+    def _explain_split(self, market: Market, p: dict, ratio: float, text: str) -> None:
+        """On paper a listed split that fits the price is applied. live.py only suggests it."""
+        try:
+            self.resolve_split(market.code, p["symbol"], ratio, by="trabot")
+        except Exception:  # it stays paused for you to confirm, and other positions are still checked
+            log.exception("The %s split could not be applied", p["symbol"])
 
     def _adjusted(self, market: Market, p: dict, q: Quote) -> bool:
         """Whether the exchange changed the previous close, as it does for a bonus issue. A crash doesn't change it."""
@@ -919,7 +1019,7 @@ class Desk:
         if rate and self.day_pnl(code, day) * rate <= -cfg.daily_loss_limit and self.store.get(f"lock:{code}") != day:
             with self.store.tx():
                 self.store.put(f"lock:{code}", day)
-                self.store.run("UPDATE orders SET status='CANCELLED', note='Daily loss limit reached', updated_at=? "
+                self.store.run("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note='Daily loss limit reached', updated_at=? "
                                "WHERE market=? AND status IN ('PROPOSED','APPROVED')", utcnow(), code)
             self._event("STOCKS_DAILY_LOSS_LOCK", {"market": code, "day": day, "limit_inr": cfg.daily_loss_limit})
         pnl = self.total_pnl()
@@ -935,8 +1035,10 @@ class Desk:
         def wait(note: str) -> None:
             self._wait(o, note)
 
-        if not self.enters(code) or not cfg.enabled or self.store.get(f"lock:{code}") == day:
+        if not self.enters(code) or not cfg.enabled:
             return
+        if self.store.get(f"lock:{code}") == day:
+            return self._reject(o, "Daily loss limit reached")
         if not self._fx_fresh(code):
             return wait("Waiting: the USD/INR rate is out of date")
         problem = self._stale(q)
@@ -957,9 +1059,9 @@ class Desk:
         if price > o["limit_price"]:
             return wait(f"Waiting: {price:.2f} is above the {o['limit_price']:.2f} limit")
         account = self.account(code)
-        size = size_position(market, price, min(o["stop_distance"], price * desk.max_stop_loss_pct / 100),
+        size = size_position(market, price, self._distance(o, price),
                              cfg.risk_per_trade / rate, account["settled_cash"],
-                             account["equity"] / cfg.max_positions, desk.max_cost_to_risk, desk.slippage_bps)
+                             self._most_value(cfg, account), desk.max_cost_to_risk, desk.slippage_bps)
         if size.reason:
             return self._reject(o, size.reason)
         self._buy(market, o, q, day, price, min(size.qty, o["qty"]))
@@ -978,16 +1080,33 @@ class Desk:
                     and self.store.cash(code, day) >= qty * price + fee:
                 self._open_position(c, o, qty, price, fee, q, day)
                 return
-            c.execute("UPDATE orders SET status='CANCELLED', note='Settled cash changed' "
+            c.execute("UPDATE orders SET status='CANCELLED', asked=(status='PROPOSED'), note='Settled cash changed' "
                       "WHERE id=? AND status='FILLED'", (o["id"],))
         self._event("STOCKS_PAPER_BUY_ABANDONED", {"market": code, "symbol": symbol,
                      "reason": "Cancelled, or cash withdrawn, just before the fill"}, entity_id=o["id"])
 
     def _open_position(self, c, o: dict, qty: float, price: float, fee: float, q: Quote, day: str) -> None:
         self._record_fill(c, o["id"], o["market"], o["symbol"], qty, price, fee, q, day)
-        c.execute("INSERT INTO positions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
-                  (o["market"], o["symbol"], qty, price, fee, price - o["stop_distance"], price, q.price, q.price,
-                   q.at.isoformat(), o["strategy"], self.clock().isoformat()))
+        distance = self._distance(o, price)
+        held_while_chosen = STRATEGIES[o["strategy"]].fund  # so it has no target
+        target = price + self.settings.target_r * distance if self.settings.target_r and not held_while_chosen else None
+        c.execute("INSERT INTO positions (market,symbol,qty,entry,entry_charges,stop,high_close,last_close,mark,mark_at,"
+                  "strategy,opened_at,target) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (o["market"], o["symbol"], qty, price, fee, price - distance, price, q.price, q.price,
+                   q.at.isoformat(), o["strategy"], self.clock().isoformat(), target))
+
+    @staticmethod
+    def net_now(p: dict) -> float:
+        """The result after all costs if a position was sold at its last price."""
+        return round((p["mark"] - p["entry"]) * p["qty"] - p["entry_charges"] - order_charges(p["market"], "SELL", p["mark"], p["qty"]), 2)
+
+    def at_broker(self, p: dict) -> dict | None:
+        """The stop and target that the broker itself holds for a position. Paper has none."""
+        return None
+
+    def _distance(self, o: dict, price: float) -> float:
+        """From the purchase price to the starting stop: the strategy's distance, or the maximum if that is closer."""
+        return min(o["stop_distance"], price * self.settings.max_stop_loss_pct / 100)
 
     def _wait(self, o: dict, note: str) -> None:
         self.store.run("UPDATE orders SET note=?, updated_at=? WHERE id=? AND status='APPROVED'",

@@ -401,6 +401,43 @@ def test_stop_sells_and_the_money_is_free_the_next_day(world):
     assert world.scanner.account("MONTHLY")["free"] > free + 6_000
 
 
+def test_monthly_picks_close_at_their_target(world):
+    t = bought(world)[0]
+    assert t["target"] == pytest.approx(t["entry"] + 5 * (t["entry"] - t["stop"]))  # five times the 20% stop
+    # Rises in steps, as a jump of 30% overnight would pause the trade.
+    for price, hour in ((t["entry"] * 1.25, 11), (t["entry"] * 1.6, 12), (t["target"] - 0.5, 13)):
+        world.feeds["IN"].live[t["key"]]["price"] = price
+        world.scanner.store.run("UPDATE paper_trades SET last_close=? WHERE id=?", price, t["id"])
+        world.cycle(f"2027-02-01T{hour}:00:00+05:30")
+        assert world.trades(id=t["id"])[0]["closed_at"] is None
+    world.feeds["IN"].live[t["key"]]["price"] = t["target"]
+    world.cycle("2027-02-01T14:00:00+05:30")
+    done = world.trades(id=t["id"])[0]
+    assert done["exit_reason"] == f"Target reached at {t['target']:.2f}" and done["pnl"] > 0
+
+
+def test_every_scanner_stock_style_has_a_target(world):
+    scanned(world)
+    s = world.scanner
+    s.switch(True)
+    x = dict(world.setups("MONTHLY")["S59"])
+    tick = s.feeds["IN"].ticks([x["key"]])[x["key"]]
+    got = []
+    s._open = lambda x, day, **row: got.append(row)
+    for style in ("SWING", "MONTHLY"):
+        s._enter_stock(style, {**x, "style": style, "stop_distance": tick.price * 0.05, "price": tick.price * 1.1}, tick, NEXT.isoformat())
+    assert len(got) == 2
+    for row in got:
+        assert row["target"] - row["entry"] == pytest.approx(5 * (row["entry"] - row["stop"]))
+
+
+def test_older_open_trades_get_a_target_on_restart(world):
+    t = bought(world)[0]
+    world.scanner.store.run("UPDATE paper_trades SET target=NULL, stop=stop*1.1")
+    type(world.scanner)(world.scanner.store, world.scanner.feeds, world.scanner.usd_inr, world.scanner.clock)
+    assert world.trades(id=t["id"])[0]["target"] == pytest.approx(t["target"])
+
+
 def test_stale_price_never_trades_and_raises_an_alert(world):
     t = bought(world)[0]
     world.feeds["IN"].live[t["key"]]["price"] = t["stop"] - 5
@@ -547,7 +584,8 @@ def option_trade(world):
 
 def test_option_spread_is_bought_on_the_first_expiry_with_enough_days(world):
     t = option_trade(world)[0]
-    assert t["expiry"] == t["exit_by"] == "2027-02-09" and t["qty"] == 65  # 2 February is one day away
+    assert t["expiry"] == "2027-02-09" and t["qty"] == 65       # 2 February is one day away
+    assert t["exit_by"] == "2027-02-08"                          # a Monday, the session before expiry
     assert [leg["side"] for leg in json.loads(t["legs"])] == [1, -1]
     assert t["max_loss"] <= 5_000 and t["stop"] == pytest.approx(t["entry"] / 2)
     assert t["pnl"] < 0  # the bid-ask gap and fees are already counted
@@ -559,11 +597,11 @@ def test_option_exits_at_target_stop_and_expiry(world):
     live = world.feeds["IN"].live
     live[long["key"]].update(bid=None)
     world.cycle("2027-02-01T10:00:00+05:30")
-    assert "two-sided" in world.alerts()[f"unprotected:{t['id']}"]
+    assert "nobody is bidding" in world.alerts()[f"unprotected:{t['id']}"]
     live[long["key"]].update(bid=long["bid"])
-    world.cycle("2027-02-09T09:20:00+05:30")
+    world.cycle("2027-02-08T15:09:00+05:30")
     assert world.trades(id=t["id"])[0]["closed_at"] is None
-    world.cycle("2027-02-09T09:31:00+05:30")
+    world.cycle("2027-02-08T15:10:00+05:30")
     done = world.trades(id=t["id"])[0]
     assert done["exit_reason"] == "Closed ahead of expiry"
     assert done["exit"] == pytest.approx(long["bid"] - short["ask"])
@@ -575,6 +613,7 @@ def test_an_option_leg_without_a_bid_is_settled_after_expiry(world):
     long, short = json.loads(t["legs"])
     feed = world.feeds["IN"]
     feed.live[long["key"]].update(bid=None)
+    feed.live["NSE_INDEX|Nifty 50"].update(price=long["strike"] + 40)  # worth something, so a missing bid is a gap in the data
     world.cycle("2027-02-09T15:20:00+05:30")
     assert world.trades(id=t["id"])[0]["closed_at"] is None
     world.cycle("2027-02-10T09:20:00+05:30")  # expired, but the closing price isn't available yet
@@ -669,6 +708,28 @@ def test_daily_loss_and_drawdown_stop_new_trades_in_that_style_only(world):
     s.clear_halt()
     assert s._blocked("MONTHLY", "2027-02-01") == "Daily loss limit reached"
     assert s._blocked("MONTHLY", "2027-02-02") is None and s.pnl("MONTHLY") < -10_000
+
+
+@pytest.mark.parametrize("limits, trades", (({"max_positions": 2}, 2), ({"max_entries_per_day": 3}, 3), ({"trade": False}, 0), ({}, 5)))
+def test_each_styles_limits_decide_how_many_trades_open(world, limits, trades):
+    world.scanner.update_settings({"MONTHLY": limits})
+    assert len(bought(world)) == trades
+    world.cycle("2027-02-01T09:25:00+05:30", times=2)
+    assert len(world.trades(style="MONTHLY")) == trades
+
+
+def test_risk_and_capital_bound_every_scanner_trade(world):
+    world.scanner.update_settings({"capital": 100_000, "MONTHLY": {"risk_per_trade": 1_000}})
+    got = bought(world)
+    assert got and all(t["max_loss"] <= 1_000 and t["tied"] <= 20_100 for t in got)
+
+
+def test_a_split_also_moves_the_target(world):
+    t = bought(world)[0]
+    world.scanner.store.run("UPDATE paper_trades SET target=?, frozen='check' WHERE id=?", t["entry"] * 2, t["id"])
+    world.scanner.resolve_split(t["id"], 2)
+    after = world.trades(id=t["id"])[0]
+    assert after["target"] == pytest.approx(t["entry"]) and after["qty"] == t["qty"] * 2
 
 
 def test_halt_blocks_entries_but_stops_still_work(world):

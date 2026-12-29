@@ -35,10 +35,10 @@ REASONS = {
     "DATA": "Prices were missing or late",
 }
 # The start of a note -> the reason it belongs to. Notes come from the two engines.
-NOTES = [("Declined by you", "DECLINED"), ("Listed only", "LISTED"), ("Paper trading is off", "OFF"), ("Desk ", "OFF"),
+NOTES = [("Learned:", "LESSON"), ("Declined by you", "DECLINED"), ("Listed only", "LISTED"), ("Paper trading is off", "OFF"), ("Desk ", "OFF"),
          ("Switched to", "OFF"), ("Better-ranked", "FULL"), ("All position slots", "FULL"), ("Waiting: all position", "FULL"),
          ("Daily trade limit", "FULL"), ("Daily entry limit", "FULL"), ("Daily loss", "LIMIT"), ("Stopped at", "LIMIT"),
-         ("Already holding", "HELD"), ("Moved too far", "PRICE"), ("Waiting for ", "PRICE"), ("Not traded in", "PRICE"),
+         ("Already holding", "HELD"), ("Moved too far", "PRICE"), ("Waiting for fresh", "DATA"), ("Waiting for ", "PRICE"), ("Not traded in", "PRICE"),
          ("Too close to its circuit", "PRICE"), ("Entry window passed", "LATE"),
          ("The order never reached", "BROKER"), ("Upstox: ", "BROKER"), ("Waiting: another real", "FULL"),
          ("Waiting: too close", "LATE"), ("Waiting: Upstox has", "COST"), ("Confirm the suspected", "DATA"),
@@ -115,18 +115,17 @@ def _by_day(rows: list[dict]) -> list[dict]:
     return [{"day": d, **{k: n[k] for k in ("taken", "skipped", "waiting")}} for d, n in sorted(days.items())]
 
 
-def _lessons(desk, market: str) -> dict:
-    state = desk.lessons(market)
+def _lessons(state: dict, log: list, keys: list[str], through: str | None = None, label: str = "") -> dict:
     def view(key: str) -> dict:
         x = state[key]
-        return {"lesson": lessons.describe(key), "since": x["since"], **{k: x["evidence"][k] for k in ("trades", "others", "average", "other_average", "t")}}
+        return {"lesson": lessons.describe(key, label), "since": x["since"], **{k: x["evidence"][k] for k in ("trades", "others", "average", "other_average", "t")}}
     # Before the first change on this server, everything it knows comes from past prices.
     return {"used": [view(k) for k, x in state.items() if x["status"] == "USED"],
-            "noticed": [view(k) for k, x in state.items() if x["status"] == "NOTICED"], "checked": len(lessons.KEYS),
-            "past_prices_to": lessons.shipped().get(market, {}).get("through"), "enough": lessons.ENOUGH, "weeks": lessons.WEEKS,
-            "changes": [{**{k: c[k] for k in ("day", "from", "to")}, "lesson": lessons.describe(c["lesson"]),
+            "noticed": [view(k) for k, x in state.items() if x["status"] == "NOTICED"], "checked": len(keys),
+            "past_prices_to": through, "enough": lessons.ENOUGH, "weeks": lessons.WEEKS,
+            "changes": [{**{k: c[k] for k in ("day", "from", "to")}, "lesson": lessons.describe(c["lesson"], label),
                          "average": c["evidence"]["average"], "other_average": c["evidence"]["other_average"],
-                         "trades": c["evidence"]["trades"]} for c in desk.store.get(f"lesson_log:{market}", [])[:20]]}
+                         "trades": c["evidence"]["trades"]} for c in log[:20]]}
 
 
 FIELDS = ("id", "symbol", "rule", "session_day", "reason", "note", "why", "status", "share", "risked", "leave", "closed", "actual")
@@ -148,7 +147,16 @@ def decisions(source: str = "STOCKS_IN", days: int = 30):
     since = (MARKETS[market].local_date(desk.clock()) - timedelta(days=days)).isoformat()
     rows = _stocks(desk, market, since) if stocks else _setups(scanner_api.scanner(), source, since)
     rows.sort(key=lambda r: (r["session_day"], r["reason"] == TAKEN, r["risked"] is not None and r["status"] == "DONE"), reverse=True)
+    if stocks:
+        learned = _lessons(desk.lessons(market), desk.store.get(f"lesson_log:{market}", []), lessons.KEYS,
+                           lessons.shipped().get(market, {}).get("through"))
+    else:
+        store = scanner_api.scanner().store
+        mine = lambda key: key.startswith(f"{source}:")
+        learned = _lessons({k: x for k, x in store.get("lessons", {}).items() if mine(k)},
+                           [c for c in store.get("lesson_log", []) if mine(c["lesson"])],
+                           [k for k in lessons.SCANNER_KEYS if mine(k)], label=LABELS[source])
     return {"sources": [{"id": k, "label": v} for k, v in names.items()], "source": source, "market": market,
             "days": _by_day(rows), "reasons": _by_reason(rows), "followed": source != OPTIONS, "total": len(rows),
             "rows": [{**{k: r[k] for k in FIELDS}, "reason_label": REASONS[r["reason"]]} for r in rows[:150]],
-            "lessons": _lessons(desk, market) if stocks else None}
+            "lessons": learned}

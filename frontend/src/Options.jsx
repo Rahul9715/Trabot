@@ -18,10 +18,13 @@ export function OptionsTab({call}){
   const [names,setNames]=useState(['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY']);
   useEffect(()=>{call('/api/scanner/underlyings').then(r=>setNames(r.underlyings)).catch(()=>{});},[]);
   const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const problem=!(Number.isInteger(Number(f.lots))&&Number(f.lots)>=1&&Number(f.lots)<=50)?'Lots must be a whole number from 1 to 50.'
+    :f.max_risk!==''&&!(Number(f.max_risk)>0)?'The largest loss must be more than 0, or blank.'
+    :f.min_pop===''||!(Number(f.min_pop)>=0&&Number(f.min_pop)<=100)?'The lowest chance of profit (POP) must be from 0 to 100.':'';
   async function run(){
     setBusy(true);setErr('');
     try{
-      const body={underlying:f.underlying,view:f.view,lots:Number(f.lots)||1,min_pop:(Number(f.min_pop)||0)/100};
+      const body={underlying:f.underlying,view:f.view,lots:Number(f.lots),min_pop:Number(f.min_pop)/100};
       if(f.max_risk!=='') body.max_risk=Number(f.max_risk);
       setRes(await call('/api/options/analyze','POST',body));
     }catch(e){setErr(e.message);setRes(null);}
@@ -36,11 +39,11 @@ export function OptionsTab({call}){
           <datalist id="option-names">{names.map(u=><option key={u} value={u}/>)}</datalist></label>
         <label>View<select value={f.view} onChange={e=>set('view',e.target.value)}>{VIEWS.map(v=><option key={v}>{v}</option>)}</select></label>
         <label>Lots<input type="number" min="1" value={f.lots} onChange={e=>set('lots',e.target.value)}/></label>
-        <label>Max loss ₹ (blank = config)<input type="number" value={f.max_risk} onChange={e=>set('max_risk',e.target.value)}/></label>
+        <label>Max loss ₹ (blank = your Scanner limit)<input type="number" value={f.max_risk} onChange={e=>set('max_risk',e.target.value)}/></label>
         <label>Min POP %<input type="number" value={f.min_pop} onChange={e=>set('min_pop',e.target.value)}/></label>
-        <button onClick={run} disabled={busy}>{busy?'Analysing…':'Analyse chain'}</button>
+        <button onClick={run} disabled={busy||!!problem}>{busy?'Analysing…':'Analyse chain'}</button>
       </div>
-      {err&&<div className="error">{err}</div>}
+      {(problem||err)&&<div className="error" role="alert">{problem||err}</div>}
     </section>
     {res&&<section className="panel">
       <div className="panel-title"><span>{res.underlying} · {res.expiry} · spot {res.spot} · ATM IV {res.atm_iv&&(res.atm_iv*100).toFixed(1)}%</span></div>

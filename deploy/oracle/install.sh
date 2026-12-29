@@ -67,7 +67,6 @@ echo "$BRANCH" > /etc/trabot/branch
 if [ ! -f "$ENV_FILE" ]; then
   say "Creating settings in $ENV_FILE"
   install -m640 -g trabot "$APP/backend/.env.example" "$ENV_FILE"
-  set_env "$ENV_FILE" STARTING_CAPITAL 50000
 fi
 [ -f "$OPS_FILE" ] || printf 'HEALTHCHECK_URL=\nBACKUP_UPLOAD_URL=\n' | install -m600 /dev/stdin "$OPS_FILE"
 

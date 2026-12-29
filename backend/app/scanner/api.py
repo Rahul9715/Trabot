@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config
+from ..friendly import sentence
 from ..stocks import api as stocks_api
 from ..stocks.data import DataError
 from ..stocks.markets import MARKETS, CalendarError
@@ -42,7 +43,7 @@ def scanner() -> Scanner:
             _scanner = Scanner(Store(config.SCANNER_DB_PATH),
                                {"IN": IndiaFeed(api=stocks_api.desk().data["IN"]),
                                 "US": UsFeed(config.ALPACA_API_KEY_ID, config.ALPACA_API_SECRET_KEY)},
-                               lambda: stocks_api.desk().fx_rate("US"))
+                               lambda: stocks_api.desk().fresh_fx("US"))
         return _scanner
 
 
@@ -79,8 +80,7 @@ def _do(action):
     except ScannerError as e:
         raise HTTPException(409, str(e))
     except ValidationError as e:
-        first = e.errors()[0]
-        raise HTTPException(422, f"{'.'.join(map(str, first['loc']))}: {first['msg'].removeprefix('Value error, ')}".lstrip(": "))
+        raise HTTPException(422, sentence(e))
 
 
 def _scan_view(s: Scanner, code: str) -> dict | None:

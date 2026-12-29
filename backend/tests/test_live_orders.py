@@ -32,6 +32,8 @@ class FakeUpstox:
         self.place_error = None    # (status code, body), or "timeout before" / "timeout after" it is placed
         self.down = False
         self.drop_tags = False
+        self.gtts, self.gtt_changes, self.gtt_error = {}, [], None
+        self.gtt_cancel_error = None
 
     def __call__(self, r: httpx.Request) -> httpx.Response:
         assert r.headers["authorization"] == "Bearer day-token"
@@ -39,6 +41,8 @@ class FakeUpstox:
             raise httpx.ConnectError("down")
         path, us = r.url.path, "/us/" in r.url.path
         ok = lambda data: httpx.Response(200, json={"status": "success", "data": data})  # noqa: E731
+        if "/order/gtt" in path:
+            return self.gtt(r, path, ok)
         if path.endswith("/order/place"):
             body = json.loads(r.content)
             self.sent.append(body)
@@ -78,7 +82,73 @@ class FakeUpstox:
             return ok({"available_to_trade": self.funds})
         if path.endswith("/get-funds-and-margin"):
             return ok({"available_to_trade": {"cash_available_to_trade": {"total": self.funds}}})
+        if path.endswith("/historical-trades"):
+            return ok(self.history)
         raise AssertionError(f"Unexpected request {r.method} {r.url}")
+
+    history = ()
+
+    def gtt(self, r, path, ok):
+        """Orders that Upstox holds. A purchase inside one is also written to self.sent, like any other order."""
+        if r.method == "GET":
+            want = r.url.params.get("gtt_order_id")
+            return ok([g for g in self.gtts.values() if want in (None, g["gtt_order_id"])])
+        body = json.loads(r.content)
+        if path.endswith("/cancel"):
+            if self.gtt_cancel_error:
+                return httpx.Response(400, json={"errors": [{"message": self.gtt_cancel_error}]})
+            self.gtt_changes.append(("cancel", body["gtt_order_id"]))
+            self.gtts.pop(body["gtt_order_id"], None)
+            return ok({"gtt_order_ids": [body["gtt_order_id"]]})
+        if path.endswith("/modify"):
+            g = self.gtts[body["gtt_order_id"]]
+            assert body["quantity"] == g["quantity"] and [x["strategy"] for x in body["rules"]] == [x["strategy"] for x in g["rules"]]
+            self.gtt_changes.append(("modify", body))
+            for old, new in zip(g["rules"], body["rules"]):
+                old.update(new)
+            return ok({"gtt_order_ids": [g["gtt_order_id"]]})
+        entry = body["rules"][0]
+        assert entry["strategy"] == "ENTRY" and body["product"] == "D" and body["type"] == ("MULTIPLE" if len(body["rules"]) > 1 else "SINGLE")
+        buy, error = body["transaction_type"] == "BUY", self.place_error if body["transaction_type"] == "BUY" else self.gtt_error
+        if buy:
+            self.sent.append({**body, "order_type": "LIMIT", "price": entry["trigger_price"]})
+        else:
+            self.gtt_changes.append(("place", body))
+        if error == "timeout before":
+            raise httpx.ReadTimeout("slow")
+        if isinstance(error, tuple):
+            return httpx.Response(error[0], json=error[1])
+        gid, oid = f"GTT-{len(self.sent) + len(self.gtt_changes)}", None
+        if buy:
+            oid = f"o{len(self.orders) + 1}"
+            done = int(body["quantity"] * self.fill)
+            self.orders[oid] = {"order_id": oid, "tag": None, "quantity": body["quantity"], "filled_quantity": done,
+                                "average_price": (self.price or entry["trigger_price"]) if done else 0,
+                                "status": "complete" if self.fill == 1 else "open", "transaction_type": "BUY",
+                                "instrument_token": body["instrument_token"], "status_message": ""}
+            self.held[body["instrument_token"]] = self.held.get(body["instrument_token"], 0) + done
+        if not self.hide_gtts:
+            self.gtts[gid] = {"gtt_order_id": gid, "quantity": body["quantity"], "instrument_token": body["instrument_token"], "rules": [
+                {**x, "transaction_type": "BUY" if buy and x["strategy"] == "ENTRY" else "SELL", "message": "",
+                 "status": "COMPLETED" if x["trigger_type"] == "IMMEDIATE" and x["strategy"] == "ENTRY" else "SCHEDULED",
+                 "order_id": oid if x["strategy"] == "ENTRY" else None} for x in body["rules"]]}
+        if error == "timeout after":
+            raise httpx.ReadTimeout("slow")
+        return ok({"gtt_order_ids": [gid]})
+
+    hide_gtts = False
+
+    def trigger(self, strategy, price, filled=1.0, status="complete"):
+        """The exchange price reaches a stop or target, and Upstox sends the sale."""
+        [g] = self.gtts.values()
+        leg = next(x for x in g["rules"] if x["strategy"] == strategy)
+        oid, done = f"s{len(self.orders) + 1}", int(g["quantity"] * filled)
+        self.orders[oid] = {"order_id": oid, "tag": None, "quantity": g["quantity"], "filled_quantity": done,
+                            "average_price": price if done else 0, "status": status, "transaction_type": "SELL",
+                            "instrument_token": g["instrument_token"], "status_message": ""}
+        self.held[g["instrument_token"]] -= done
+        leg.update(order_id=oid, status="TRIGGERED")
+        return oid
 
 
 class LiveWorld(World):
@@ -128,6 +198,9 @@ class LiveWorld(World):
     def crash_to_stop(self, when="2027-01-05T11:00:00+05:30"):
         price = self.position()["stop"] - 1
         self.data["IN"].prices["AAA"] = self.upstox.price = round(price, 2)
+        # Upstox gets 30 seconds to act on its own stop. Here it doesn't, so Trabot takes over.
+        self.now = at(when) - timedelta(seconds=45)
+        self.live.cycle("IN")
         self.go(when)
 
 
@@ -291,7 +364,6 @@ def test_buy_sends_one_limit_order_and_books_the_real_fill(w):
     order = w.orders(symbol="AAA")[0]
     assert sent["order_type"] == "LIMIT" and sent["product"] == "D" and sent["transaction_type"] == "BUY"
     assert sent["price"] <= order["limit_price"] and round(sent["price"] / 0.05, 6) % 1 == 0
-    assert len(sent["tag"]) == 20
     assert p["entry"] == 260.0 and p["qty"] == sent["quantity"] and order["status"] == "FILLED"
     assert w.live.store.reconcile() == [] and audit.verify_chain()["valid"]
     kinds = [e["event_type"] for e in audit.list_events(50)]
@@ -311,12 +383,12 @@ def test_a_lost_answer_is_looked_up_and_never_resent(w):
 
 def test_a_crash_while_sending_recovers_after_restart(w, monkeypatch):
     w.ready()
-    real = w.live.broker.place
+    real = w.live.broker.place_gtt
 
     def crash(*a):
         real(*a)
         raise KeyboardInterrupt
-    monkeypatch.setattr(w.live.broker, "place", crash)
+    monkeypatch.setattr(w.live.broker, "place_gtt", crash)
     with pytest.raises(KeyboardInterrupt):
         w.go("2027-01-05T09:21:00+05:30")
     w.open_live()
@@ -337,7 +409,7 @@ def test_an_order_that_never_arrived_is_dropped_after_a_wait(w):
 
 def test_an_untagged_lookalike_halts_until_the_user_answers(w):
     w.ready()
-    w.upstox.place_error, w.upstox.drop_tags = "timeout after", True
+    w.upstox.place_error, w.upstox.hide_gtts = "timeout after", True
     w.go("2027-01-05T09:21:00+05:30")
     w.go("2027-01-05T09:25:00+05:30")
     row = w.broker_rows()[0]
@@ -386,12 +458,12 @@ def test_stopping_cancels_a_working_buy_at_once(w, change):
 def test_halt_while_the_order_is_being_sent(w, monkeypatch):
     w.ready()
     w.upstox.fill = 0
-    real = w.live.broker.place
+    real = w.live.broker.place_gtt
 
     def halt_then_place(*a):
         w.live.halt("Emergency")
         return real(*a)
-    monkeypatch.setattr(w.live.broker, "place", halt_then_place)
+    monkeypatch.setattr(w.live.broker, "place_gtt", halt_then_place)
     w.go("2027-01-05T09:21:00+05:30")
     assert w.upstox.cancels == ["o1"]
 
@@ -426,6 +498,7 @@ def test_no_buy_without_audit_funds_login_or_room_under_the_server_limits(w, mon
     assert "login" in w.alerts()
     w.relogin()
     w.live.max_order_inr = 1000
+    monkeypatch.setattr(LiveDesk, "_most_value", engine.Desk._most_value)  # sizing normally keeps to this limit already
     w.go("2027-01-05T09:21:45+05:30")
     assert w.upstox.sent == [] and "server's limit" in w.orders(symbol="AAA")[0]["note"]
 
@@ -629,10 +702,11 @@ def test_real_money_routes_need_the_authenticator(web, w):
     web.app.dependency_overrides[api.require_recent_mfa] = refuse
     for method, path in GUARDED:
         assert getattr(web, method)("/api/stocks" + path, json={}).status_code == 403, path
-    # Every /live route except the way back to paper is on the list above.
+    # Every /live route is on the list above, except the way back to paper and to approval mode.
     live = {(next(iter(r.methods)).lower(), r.path) for r in api.router.routes if "/live/" in r.path}
-    assert len(live) == len(GUARDED) + 1
+    assert len(live) == len(GUARDED) + 2
     assert web.post("/api/stocks/live/off").status_code == 200
+    assert web.post("/api/stocks/live/ask-first").status_code == 200
 
 
 def test_the_paper_split_route_cannot_change_a_real_position(web, w):
@@ -692,11 +766,6 @@ def test_upstox_login_saves_the_token_without_showing_it(web, w, monkeypatch):
     assert page.status_code == 200 and "secret-token" not in page.text and "AB1234" not in page.text
     assert w.live.broker.session.token() == "secret-token"
     assert c.get(f"/api/broker/upstox/callback?code=abc&state={state}").status_code == 400
-
-
-def test_the_old_live_route_still_places_nothing():
-    signal = {"signal_id": "s", "symbol": "INFY"}
-    assert TestClient(main.app).post("/api/orders/live?ack=x", json=signal).status_code in (403, 422, 501)
 
 
 def test_parallel_cycles_and_approvals_send_one_order(w):

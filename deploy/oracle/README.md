@@ -108,7 +108,7 @@ In your Upstox app settings, set the redirect URL to the one the installer print
 
 Get the Analytics Token from the **Analytics** tab of your [Upstox developer apps](https://account.upstox.com/developer/apps#analytics). It only reads prices and lasts one year, so note the expiry date.
 
-The Analytics Token also runs the live NSE feed on the Dashboard tab, which connects by itself. The older intraday engine still needs the same value in `UPSTOX_ACCESS_TOKEN` for its other price requests: set it with `sudo trabot token`.
+The Analytics Token also runs the live NSE feed on the Dashboard tab, which connects by itself, and the Options tab.
 
 ## Everyday commands
 
@@ -156,7 +156,7 @@ This relies on the repository being public. If you make it private, the server n
 
 ## Limits to know about
 
-- **A restart leaves the bot stopped with the kill switch on.** This is Trabot's existing safety behaviour. The older intraday engine also keeps open paper trades in memory only, so a restart clears them. The audit history and the stock desk's database are kept. The downtime email does not tell you that the bot is stopped, because that is a normal state.
+- **A restart changes nothing about trading.** Trades, limits and halts are saved, and a desk that was on stays on. After the kill switch, each desk stays halted until you clear it in its tab. The downtime email does not tell you that a desk is off or that you halted it, because that is a normal state.
 - **Oracle can take back idle servers.** It may do so when, over 7 days, CPU (95th percentile), network and memory use are all under 20%. A 2 GB server should stay above 20% on memory, but that is an estimate until it is measured on the real server. Check **Memory utilization** under the instance's metrics after a day. If the server is removed, repeat steps 1 to 6 and restore the latest backup.
 - **Real orders are off** until you follow [Real orders](#real-orders). `LIVE_TRADING_ENABLED` in the settings file has no effect.
 - **Operating system:** Ubuntu installs security updates by itself but does not reboot by itself. Run `sudo reboot` on a weekend every month or so.

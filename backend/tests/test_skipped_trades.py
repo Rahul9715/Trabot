@@ -1,6 +1,7 @@
 """Potential trades: the log, what they would have made, what Trabot learns from them, and the Decisions tab."""
 import json
 import random
+import sqlite3
 from datetime import date, timedelta
 
 import pytest
@@ -11,7 +12,7 @@ from app.scanner.settings import INTRADAY, SWING
 from app.stocks import chances, lessons
 from app.stocks.costs import order_charges
 from app.stocks.engine import Desk
-from app.stocks.strategies import STRATEGIES, Bar
+from app.stocks.strategies import STRATEGIES, TARGET_R, Bar
 from tests.test_auto_strategy import auto, own_record  # noqa: F401
 from tests.test_live_orders import w  # noqa: F401
 from tests.test_scanner import MONTH_END, scanned, world as scan_world  # noqa: F401
@@ -29,7 +30,7 @@ def bar(i, open_=100.0, high=None, low=None, close=None):
 
 def chance(**more):
     return {"id": 1, "status": "WAITING", "seen": D.isoformat(), "mark": 100.0, "limit_price": 103.0, "stop_distance": 10.0, "direction": 1,
-            "value": 10_000.0, "entry": None, "stop": None, "high": None, "leave": None, "opened": None, "closed": None,
+            "value": 10_000.0, "entry": None, "stop": None, "target": None, "high": None, "leave": None, "opened": None, "closed": None,
             "net": None, "share": None, "risked": None, **more}
 
 
@@ -45,6 +46,40 @@ def test_a_followed_trade_ends_at_its_stop_after_costs():
     net = (out - entry) * qty - order_charges("IN", "BUY", entry, qty) - order_charges("IN", "SELL", out, qty)
     assert (c["status"], c["leave"], c["closed"]) == ("DONE", "Stop hit", "2027-01-06")
     assert c["net"] == pytest.approx(net, abs=0.01) and c["share"] == pytest.approx(net / 10_000) and c["risked"] < -1
+
+
+def test_a_followed_trade_ends_at_its_target_unless_the_stop_was_touched_the_same_day():
+    rules = FLAT._replace(target_r=2)
+    entry = 100 * 1.0005
+    c = follow(chance(), [bar(0), bar(1), bar(2, high=125)], rules)
+    assert (c["status"], c["leave"]) == ("DONE", "Target reached") and c["target"] == pytest.approx(entry + 20)
+    assert c["mark"] == pytest.approx(entry + 20) and 1.8 < c["risked"] < 2
+    assert follow(chance(), [bar(0), bar(1), bar(2, 130)], rules)["mark"] == 130  # it opened above the target
+    assert follow(chance(), [bar(0), bar(1), bar(2, high=125, low=80)], rules)["leave"] == "Stop hit"
+    assert follow(chance(), [bar(0), bar(1), bar(2, high=125)])["status"] == "OPEN"  # no target
+
+
+def test_a_database_made_before_targets_still_works(world, tmp_path):  # noqa: F811
+    world.desk.cycle("IN")
+    path = tmp_path / "stocks.db"
+    with sqlite3.connect(path) as c:
+        c.execute("ALTER TABLE chances DROP COLUMN target")
+    world.open_desk()
+    world.data["IN"].bars = {"AAA": trend(date(2027, 1, 5)), "BBB": trend(date(2027, 1, 5), step=0.2)}
+    world.go("2027-01-05T17:00:00+05:30")
+    assert any(x["status"] == "OPEN" for x in world.desk.store.all("SELECT * FROM chances"))
+
+
+def test_the_desk_follows_with_its_own_target(world):  # noqa: F811
+    assert Desk._rules("IN", "SURGE").target_r == TARGET_R
+    seen = []
+    world.desk._rules = lambda *a: seen.append(a) or Desk._rules(*a)
+    world.desk.update_settings({"target_r": 0})
+    world.desk.cycle("IN")
+    world.data["IN"].bars = {"AAA": trend(date(2027, 1, 5)), "BBB": trend(date(2027, 1, 5), step=0.2)}
+    world.go("2027-01-05T17:00:00+05:30")
+    assert seen and all(a[2] == 0 for a in seen)
+    assert all(x["target"] is None for x in world.desk.store.all("SELECT * FROM chances"))
 
 
 def test_following_day_by_day_gives_the_same_answer_as_all_at_once():
@@ -257,6 +292,8 @@ def test_an_intraday_setup_is_replayed_minute_by_minute():
     assert rules.intraday_result(up, day_bars(*calm, (20, 99.5, 100.5), (21, 101, 105)))[1:] == (pytest.approx(104.05), "Target reached")
     assert rules.intraday_result(up, day_bars(*calm, (20, 99.5, 100.5), (21, 97, 105)))[2] == "Stop hit"  # both in one minute
     assert rules.intraday_result(up, day_bars(*calm, (20, 99.5, 100.5), (355, 100.6, 100.8)))[1:] == (pytest.approx(100.7), "Closed before the end of the day")
+    entry, out, why = rules.intraday_result(up, day_bars(*calm, (20, 99.5, 100.5), (21, 101, 103), (22, 100, 103)))
+    assert why == "Stop hit" and entry < out < 101.1  # the stop had followed the price up
     assert "too far" in rules.intraday_result(up, day_bars(*calm, (20, 101.5, 102))) and rules.intraday_result(up, day_bars(*calm, (200, 99, 101))) == "Never reached its trigger"
     down = {"direction": -1, "limit_price": 100.0, "stop_distance": 2.0}
     entry, out, why = rules.intraday_result(down, day_bars((20, 99.5, 100.5), (21, 95, 99)))
@@ -313,13 +350,13 @@ def test_the_tab_counts_taken_and_skipped_trades(world, monkeypatch):  # noqa: F
     reasons = {r["code"]: r for r in v["reasons"]}
     assert reasons["TAKEN"]["found"] == 1 and v["days"][0]["taken"] == 1 and v["days"][0]["waiting"] == 0
     assert sum(r["found"] for r in v["reasons"]) == v["total"] == sum(v["days"][0][k] for k in ("taken", "skipped", "waiting"))
-    assert v["rows"][0]["reason_label"] == "Traded" and v["lessons"]["used"] and not reasons["TAKEN"]["enough"]
+    assert v["rows"][0]["reason_label"] == "Traded" and v["lessons"]["noticed"] and not reasons["TAKEN"]["enough"]
 
 
 def test_the_tab_shows_scanner_setups_and_says_when_results_cant_be_known(scan_world, world, monkeypatch):  # noqa: F811
     scanned(scan_world)
     v = view(monkeypatch, world.desk, scan_world.scanner, source="OPTIONS")
-    assert v["total"] and not v["followed"] and v["lessons"] is None and all(r["status"] is None for r in v["rows"])
+    assert v["total"] and not v["followed"] and v["lessons"]["checked"] == 1 and all(r["status"] is None for r in v["rows"])
     assert {r["code"] for r in v["reasons"]} <= set(decisions.REASONS)
     with pytest.raises(decisions.HTTPException):
         view(monkeypatch, world.desk, source="NOPE")

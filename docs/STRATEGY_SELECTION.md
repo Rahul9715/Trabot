@@ -62,7 +62,7 @@ lead is 0.15 standard errors, and 1.66 are needed. So India still starts in cash
 - **The rule is cautious, and that has a price.** The fund was the better choice over the whole period, but with one fall
   of 29%. Over 36 months, a rising index is hard to tell from luck. Holding it for the long term is a decision about
   how much of a fall you accept, and this rule doesn't make that decision for you.
-- **It holds in weak markets** too, unlike the stock strategies. Its stop is 20% below its highest close. After it is
+- **It holds in weak markets** too, unlike the stock strategies. Its stop is 20% below its highest price. After it is
   sold, it isn't bought again in the same month.
 - **The amount is small.** Your limits also apply to the fund: with ₹500 of risk per trade and a 20% stop, it buys about
   ₹2,300 worth. Charges for buying and selling that are about ₹78, or 3.4%, because Upstox charges a fixed amount per order.
@@ -111,6 +111,11 @@ Also written before running it.
 - The same replay is run without news, to see whether news helps.
 
 ## Results with six strategies
+
+> These tables were made with the stops used until 29 December 2026, which trailed by ATR. Stops now keep their starting
+> percentage, and trades have a target. With the new exits, both markets still stay in cash in every month from 2014 on.
+> The shipped record uses the new exits. The comparison is in [STOCKS_DESK.md](STOCKS_DESK.md#trailing-stops-and-targets-compared).
+> The learning session by session wasn't repeated.
 
 **None of the six earns a place, so both markets stay in cash.** Learning from past sessions and news did not change that.
 

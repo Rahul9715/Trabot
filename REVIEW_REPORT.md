@@ -1,5 +1,7 @@
 # v2.0 Review Report
 
+> **Historical document (v2.0).** The intraday engine it describes has been removed. See `README.md` and `ARCHITECTURE.md` for the current design.
+
 ## Pass 1 — Functional/API
 - FastAPI app import succeeded; application reports version 2.0.0.
 - Python modules compile with `compileall`.

@@ -27,7 +27,7 @@ from multiprocessing import Pool
 
 from app.scanner import costs, rules
 from app.scanner.engine import LIQUID
-from app.stocks.strategies import Bar
+from app.stocks.strategies import Bar, raise_stop
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NIFTY_LOT = 65
@@ -94,22 +94,23 @@ def short_term_one(path: str) -> list[tuple]:
         if refusal:
             continue
         stop, high, held, leave, exit_ = entry - s.stop_distance, entry, 0, None, None
+        target = entry + rules.STOCK_TARGET_R * s.stop_distance
         for j in range(i, len(bars)):
             b = bars[j]
             if abs(b.close / bars[j - 1].close - 1) > 0.3:
                 break  # split or bad data: drop the trade
-            if leave or (j > i and b.open <= stop):
+            if leave or (j > i and not stop < b.open < target):
                 exit_ = b.open
             elif b.low <= stop:
                 exit_ = stop
+            elif b.high >= target:
+                exit_ = target
             if exit_:
                 break
             held += 1
             window = bars[j - 20:j + 1]
             leave = rules.short_term_exit(s.rule, window, held)
-            if s.rule == rules.BREAKOUT:
-                high = max(high, b.close)
-                stop = max(stop, high - rules.STOP_ATR * rules.atr(window))
+            stop, high = raise_stop(stop, high, b.high)
         if exit_:
             exit_ *= 1 - costs.SLIPPAGE
             net = (exit_ - entry) * qty - costs.charges(style, "BUY", entry, qty) - costs.charges(style, "SELL", exit_, qty)
@@ -233,8 +234,11 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                     sell(s, b.open, day)
                 elif b and b.low <= held[s]["stop"]:
                     sell(s, min(b.open, held[s]["stop"]), day)
+                elif b and b.high >= held[s]["target"]:
+                    sell(s, max(b.open, held[s]["target"]), day)
                 elif b:
                     held[s]["mark"] = b.close
+                    held[s]["stop"], held[s]["high"] = raise_stop(held[s]["stop"], held[s]["high"], b.high)
             if j == i + 2 or (j == i + 1 and len(held) < slots and not trades):  # sale money is free a day later
                 equity = cash + sum(p["qty"] * p["mark"] for p in held.values())
                 for s in ranked[:rules.MOMENTUM_KEEP]:
@@ -246,7 +250,8 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                         if not refusal:
                             fee = costs.charges("MONTHLY", "BUY", price, qty)
                             cash -= price * qty + fee
-                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP), "mark": b.close}
+                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP),
+                                       "target": price * (1 + rules.STOCK_TARGET_R * rules.MOMENTUM_STOP), "high": price, "mark": b.close}
             curve.append((day, cash + sum(p["qty"] * p["mark"] for p in held.values())))
     return curve, trades
 
@@ -310,6 +315,7 @@ def intraday_trade(x: dict, risk: float = 500, cap: float = 25_000) -> tuple | N
     if refusal:
         return None
     stop, target, exit_ = entry - side * s.stop_distance, entry + side * rules.INTRADAY_TARGET_R * s.stop_distance, bars[-1][4]
+    best = entry
     for i, (minute, o, h, l, c, _) in enumerate(bars[hit:]):
         if i and side * (o - stop) <= 0:
             exit_ = o
@@ -320,6 +326,7 @@ def intraday_trade(x: dict, risk: float = 500, cap: float = 25_000) -> tuple | N
         elif minute >= rules.SQUARE_OFF_MINUTE:
             exit_ = o
         else:
+            stop, best = raise_stop(stop, best, h if side > 0 else l, side)
             continue
         break
     exit_ *= 1 - side * costs.SLIPPAGE
@@ -387,8 +394,10 @@ def options(folder: str) -> None:
     bars, trades, free, refused = [bar(d) for d in days], [], 0, 0
     for i in range(20, len(days) - 1):
         d, s = days[i + 1], rules.trend(bars[max(0, i - 30):i + 1])
-        end = expiry(d)
-        if i + 1 <= free or not s or (end - d).days < rules.OPTION_MIN_DAYS or (d, 15) not in book:
+        # Out in the last session before expiry. The live scanner takes the next week's options when too few sessions are
+        # left, but this data only has the nearest expiry, so those days are left out.
+        left = [x for x in days[i + 1:i + 8] if x < expiry(d)]
+        if i + 1 <= free or not s or len(left) < rules.OPTION_MIN_SESSIONS or (d, 15) not in book:
             continue
         spot, prices = book[(d, 15)]
         chain = defaultdict(dict)
@@ -400,18 +409,20 @@ def options(folder: str) -> None:
             continue
         paid = rules.fees(deal.legs, deal.qty, False)
         points, last = abs(deal.legs[0].strike - deal.legs[1].strike), None
+        stop, high = deal.debit * (1 - rules.OPTION_STOP), deal.debit
         for j in range(i + 1, min(i + 1 + rules.OPTION_MAX_SESSIONS, len(days))):
-            if days[j] > end:
+            if days[j] > left[-1]:
                 break
             for m in minutes[days[j]]:
                 now = [book[(days[j], m)][1].get((g.kind, g.strike)) for g in deal.legs]
                 if None in now or (j == i + 1 and m <= 15):
                     continue
                 legs = [rules.Leg(g.key, g.kind, g.strike, g.side, **quote(p)) for g, p in zip(deal.legs, now)]
-                gain = (legs[0].exit - legs[1].exit - deal.debit) * deal.qty
+                value = legs[0].exit - legs[1].exit
+                gain, (stop, high) = (value - deal.debit) * deal.qty, raise_stop(stop, high, value)
                 last = (gain - paid - rules.fees(legs, deal.qty, True), j)
                 if gain >= rules.OPTION_TAKE * (points - deal.debit) * deal.qty or \
-                        gain <= -rules.OPTION_STOP * deal.debit * deal.qty or (days[j] == end and m >= 15):
+                        value <= stop or (days[j] == left[-1] and m >= rules.SQUARE_OFF_MINUTE):
                     break
             else:
                 continue

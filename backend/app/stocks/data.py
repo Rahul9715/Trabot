@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .backtest import clean
+from .events import Event, india_ratio, is_news
 from .markets import INDIA
 from .strategies import Bar
 
@@ -79,6 +80,19 @@ def _sane_book(bid, ask) -> tuple[float | None, float | None]:
     if bid and ask and 0 < bid <= ask and (ask - bid) / ask <= 0.01:
         return float(bid), float(ask)
     return None, None
+
+
+def _day(value) -> date | None:
+    """A date written as 2027-02-01, 01-02-2027, 01 Feb 2027 or milliseconds."""
+    text = str(value or "").strip()
+    if text.isdigit() and len(text) >= 12:
+        return INDIA.local_date(datetime.fromtimestamp(int(text) / 1000, timezone.utc))
+    for size, form in ((10, "%Y-%m-%d"), (10, "%d-%m-%Y"), (10, "%d/%m/%Y"), (11, "%d %b %Y"), (11, "%d-%b-%Y")):
+        try:
+            return datetime.strptime(text[:size], form).date()
+        except ValueError:
+            pass
+    return None
 
 
 def _utc(stamp: str) -> datetime:
@@ -240,6 +254,39 @@ class UpstoxIndia:
             self.history(key, start, end)
         return max(0, len(todo) - limit)
 
+    def holidays(self) -> dict[date, str]:
+        """Days NSE is closed this year, as Upstox lists them now."""
+        page = self.http.get("https://api.upstox.com/v2/market/holidays", self._headers()).json()
+        return {date.fromisoformat(h["date"][:10]): str(h.get("description") or "holiday")[:60] for h in page.get("data") or []
+                if h.get("holiday_type") == "TRADING_HOLIDAY" and "NSE" in (h.get("closed_exchanges") or [])}
+
+    def events(self, held: dict[str, str], start: date, end: date) -> dict[str, list[Event]]:
+        """Listed bonus issues, splits and rights issues between two days, then the past week's news about them."""
+        out: dict[str, list[Event]] = {s: [] for s in held}
+        failed = None
+        for symbol, key in held.items():
+            try:
+                page = self.http.get(f"https://api.upstox.com/v2/fundamentals/{key.split('|')[-1]}/corporate-actions", self._headers()).json()
+            except DataError as e:
+                failed = e
+                continue
+            for a in page.get("data") or []:
+                kind, day = str(a.get("name") or "").strip().lower(), _day(a.get("expiry_date"))
+                if kind in ("bonus", "split", "rights") and day and start <= day <= end:
+                    out[symbol].append(Event(f"{a.get('ratio') or ''} {kind}{' issue' if kind != 'split' else ''}, ex-date {day:%d %b %Y}.".strip(),
+                                             day, india_ratio(kind, a.get("ratio"))))
+        names = {k: s for s, k in held.items()}
+        for part in (list(names)[i:i + 30] for i in range(0, len(names), 30)):
+            page = self.http.get("https://api.upstox.com/v2/news", self._headers(),
+                                 {"category": "instrument_keys", "instrument_keys": ",".join(part)}).json()
+            for key, items in (page.get("data") or {}).items():
+                titles = dict.fromkeys(" ".join(str(n.get("heading") or "").split())[:160] for n in items or [])
+                if key in names:
+                    out[names[key]] += [Event(f"News: {t}.") for t in titles if is_news(t)][:2]
+        if failed:
+            raise failed
+        return out
+
     def quotes(self, symbols):
         keys = {s: k for s, k in self.keys().items() if s in set(symbols)}
         if not keys:
@@ -296,6 +343,23 @@ class AlpacaUS:
             if not page.get("next_page_token"):
                 return {s: clean([b for b in rows if b.day <= end]) for s, rows in out.items()}
             params["page_token"] = page["next_page_token"]
+
+    def events(self, held: dict[str, str], start: date, end: date) -> dict[str, list[Event]]:
+        """Splits and stock dividends between two days."""
+        page = self.http.get("https://data.alpaca.markets/v1/corporate-actions", self._headers(), {
+            "symbols": ",".join(held), "types": "forward_split,reverse_split,stock_dividend", "limit": 1000,
+            "start": start.isoformat(), "end": end.isoformat()}).json()
+        out: dict[str, list[Event]] = {s: [] for s in held}
+        for kind, rows in (page.get("corporate_actions") or {}).items():
+            for a in rows or []:
+                symbol, day = a.get("symbol"), _day(a.get("ex_date"))
+                if symbol not in out or not day:
+                    continue
+                new, old, rate = (float(a.get(k) or 0) for k in ("new_rate", "old_rate", "rate"))
+                ratio = 1 + rate if kind.startswith("stock_dividend") and rate else new / old if new and old else None
+                what = f"{new:g} for {old:g} split" if new and old else "split" if "split" in kind else "stock dividend"
+                out[symbol].append(Event(f"{what}, ex-date {day:%d %b %Y}.", day, ratio))
+        return out
 
     def quotes(self, symbols):
         symbols = list(symbols)

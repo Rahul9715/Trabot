@@ -81,7 +81,9 @@ def test_only_india_can_choose_it_and_stock_signals_never_come_from_it():
 
 def test_the_stop_trails_by_a_fifth_and_only_moves_up():
     s, bars = STRATEGIES[fund.NAME], flat(JAN, 100.0)
-    assert trailing_stop(bars, s, 70, 90) == (80, 100) and trailing_stop(bars, s, 95, 100) == (95, 100)
+    top = bars[-1].high
+    assert trailing_stop(bars, s, 72, 90) == pytest.approx((0.8 * top, top))
+    assert trailing_stop(bars, s, 96, 120) == (96, 120)
     assert should_exit(trend(JAN, step=-0.1), s, date(2020, 1, 1)) is None
 
 
@@ -101,6 +103,7 @@ def test_when_chosen_it_is_bought_within_the_limits_even_in_a_weak_market(world,
     assert order["symbol"] == fund.SYMBOL and order["status"] == "APPROVED" and scan(world)["healthy"] is not down
     world.go("2027-01-05T09:21:00+05:30")
     p = world.position(fund.SYMBOL)
+    assert p["target"] is None and p["stop"] == pytest.approx(0.8 * p["high_close"], rel=0.02)
     assert p["strategy"] == fund.NAME and 0 < p["qty"] * p["entry"] * 0.2 <= 500 * 1.01
     plan = next(x for x in scan(world)["plans"] if x["strategy"] == fund.NAME)
     assert plan["used"] and plan["symbol"] == fund.SYMBOL

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app import audit, auth, config, main
+from app.scanner import api as scanner_api
 from app.stocks import api
 
 pytestmark = pytest.mark.real_login
@@ -64,8 +65,7 @@ def test_every_route_needs_a_login_except_the_listed_ones(clock):
     assert checked > 35
     for path in ("/docs", "/openapi.json", "/nothing", "/api//status", "/api/health/"):
         assert client.get(path, follow_redirects=False).status_code == 401
-    assert set(client.get("/api/health").json()) == {"status", "mode", "bot_status", "stock_engine_age_seconds",
-                                                     "scanner_age_seconds"}
+    assert set(client.get("/api/health").json()) == {"status", "mode", "stock_engine_age_seconds", "scanner_age_seconds"}
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/market") as ws:
             ws.receive_json()
@@ -170,7 +170,7 @@ def test_cookie_flags(clock):
 def test_other_websites_cannot_send_requests(clock):
     client, _ = set_up(clock)
     for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"}):
-        assert client.post("/api/kill-switch/reset", headers=headers).status_code == 403
+        assert client.post("/api/stocks/halt/clear", headers=headers).status_code == 403
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/market", headers={"Origin": "https://evil.example"}) as ws:
             ws.receive_json()
@@ -190,13 +190,12 @@ def test_open_price_stream_stops_after_sign_out(clock):
 def test_real_money_switch_needs_a_fresh_code(clock):
     client, _ = set_up(clock)
     clock["t"] += auth.RECENT_MFA_SECONDS + 1
-    live = {"mode": "LIVE_SELECTED"}
-    r = client.post("/api/execution-mode", json=live)
+    path, body = "/api/stocks/live/settings", {"max_drawdown": 4000}
+    r = client.patch(path, json=body)
     assert r.status_code == 403 and r.headers["x-trabot-mfa"] == "required"
-    assert client.post("/api/execution-mode", json={"mode": "PAPER"}).status_code == 200
+    assert client.post("/api/stocks/live/off").status_code == 200       # going back to paper never waits
     assert client.post("/api/auth/step-up", json={"code": code_now(clock)}).status_code == 200
-    assert client.post("/api/execution-mode", json=live).status_code == 200
-    client.post("/api/execution-mode", json={"mode": "PAPER"})
+    assert client.patch(path, json=body).status_code == 200
 
 
 def test_guessing_the_fresh_code_ends_the_session(clock):
@@ -227,18 +226,17 @@ def test_login_works_and_trading_stops_without_the_audit_ledger(clock, monkeypat
     monkeypatch.setattr(audit, "record_event", broken)
     monkeypatch.setattr(main, "record_event", broken)
     assert sign_in(new_client(), clock).status_code == 200
-    assert client.patch("/api/config", json={"max_open_positions": 9}).status_code == 503
-    main.state.kill_switch = False
-    main.state.bot_enabled = True
+    assert client.patch("/api/stocks/settings", json={"max_drawdown": 9000}).status_code == 503
+    api.desk().store.put("on", True)
     TestClient(main.app, cookies=dict(client.cookies), raise_server_exceptions=False).post("/api/kill-switch")
-    assert main.state.kill_switch is True
+    assert api.desk().halted and api.live_desk().halted and scanner_api.scanner().halted
 
 
 def test_selling_and_stopping_never_wait_for_the_audit_ledger():
     for path in ("/api/kill-switch", "/api/stocks/halt", "/api/stocks/live/off", "/api/stocks/stops",
                  "/api/stocks/positions/IN/SBIN/close"):
         assert main.works_without_audit("POST", path)
-    for path in ("/api/orders/paper", "/api/stocks/live/on", "/api/stocks/positions/IN/SBIN/split", "/api/config"):
+    for path in ("/api/stocks/live/on", "/api/stocks/positions/IN/SBIN/split", "/api/stocks/settings", "/api/scanner/settings"):
         assert not main.works_without_audit("POST", path)
 
 

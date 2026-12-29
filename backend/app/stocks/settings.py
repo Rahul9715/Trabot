@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .strategies import TARGET_R
+
+MAX_DRAWDOWN_SHARE = 0.30
 _SYMBOL = re.compile(r"^[A-Z0-9&.\-]{1,20}$")
 
 # Large, liquid names as a starting point. This is a watchlist, not a recommendation.
@@ -54,12 +57,20 @@ class DeskSettings(BaseModel):
     max_cost_to_risk: float = Field(default=0.25, ge=0.02, le=0.5)
     slippage_bps: float = Field(default=5, ge=0, le=100)
     max_stop_loss_pct: float = Field(default=20, ge=1, le=50)  # of the money used in a trade; a tighter stop still wins
+    target_r: float = Field(default=TARGET_R, ge=0, le=20)  # sell at this many times the planned loss; 0 means no target
     IN: MarketSettings = Field(default_factory=lambda: MarketSettings(
         capital=25000, risk_per_trade=500, daily_loss_limit=1000, max_positions=2,
         max_entries_per_day=2, symbols=INDIA_LIST))
     US: MarketSettings = Field(default_factory=lambda: MarketSettings(
         capital=25000, risk_per_trade=1000, daily_loss_limit=1500, max_positions=1,
         max_entries_per_day=1, symbols=US_LIST))
+
+    @field_validator("target_r")
+    @classmethod
+    def _target(cls, value: float) -> float:
+        if 0 < value < 1:  # a sale there would lose money after costs
+            raise ValueError("use 0 for no target, or 1 and above")
+        return value
 
     @model_validator(mode="after")
     def _fund(self):

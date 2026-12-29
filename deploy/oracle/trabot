@@ -11,7 +11,7 @@ usage() {
   cat <<'H'
 sudo trabot status           Show whether everything is healthy
 sudo trabot logs             Follow the backend log (Ctrl+C to stop)
-sudo trabot token            Set UPSTOX_ACCESS_TOKEN (older intraday engine) and restart
+sudo trabot token            Set the Upstox Analytics Token and restart
 sudo trabot set NAME         Change one setting (asks for the value, hides it)
 sudo trabot restart          Restart the backend
 sudo trabot stop | start     Stop or start the backend
@@ -25,8 +25,7 @@ sudo trabot live on | off    Allow or forbid real orders on this server
 sudo trabot ip               Show the public address Upstox sees
 sudo trabot connect          Connect to Tailscale and print the dashboard address
 
-Restarting always leaves the bot stopped with the kill switch on, and clears
-open paper trades held in memory by the older intraday engine.
+Restarting keeps every trade, limit and halt. A desk that was on stays on.
 H
 }
 
@@ -47,7 +46,7 @@ ask_and_set() {
 restart_app() {
   systemctl restart trabot.service
   wait_healthy || die "Trabot did not come back. Run: sudo trabot logs"
-  echo "Trabot restarted. Start the bot again from the dashboard."
+  echo "Trabot restarted."
 }
 
 backup() { systemctl start trabot-backup.service || true; journalctl -u trabot-backup -n 4 --no-pager -o cat; }
@@ -238,7 +237,7 @@ status() {
 case "${1:-help}" in
   status) status ;;
   logs) exec journalctl -u trabot -n 100 -f ;;
-  token) ask_and_set UPSTOX_ACCESS_TOKEN ;;
+  token) ask_and_set UPSTOX_ANALYTICS_TOKEN ;;
   set) ask_and_set "${2:-}" ;;
   restart) restart_app ;;
   start|stop) systemctl "$1" trabot.service ;;

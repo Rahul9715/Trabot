@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased: late holidays, options closed before expiry, listed splits, and learning from Scanner trades
+- **Holidays:** Trabot reads NSE's holiday list from Upstox four times a day, so a holiday announced during the year, such as an election day, stops trading in both tabs. The list can only add closed days. If it can't be read, the published calendar applies.
+- **Fresh prices:** an option spread opens only when both options traded in the last two minutes. Before, the index quote was the only check, and an index looks live even when the market is shut. US Scanner trades also wait when the USD/INR rate is more than five days old.
+- **Expiry:** index options are closed on the afternoon before expiry day (3:10 PM), and need at least 3 sessions until then to be bought. Before, they could be held into expiry morning. Open trades get the new rule when Trabot starts. On past prices this didn't raise profits, see `docs/SCANNER.md`.
+- Fixed: an option trade could get stuck when only one side of a quote was missing. Closing now needs a buyer for the option held and a seller for the other. On the last day, a worthless option nobody bids for counts as zero.
+- **Bonuses and splits:** for held stocks Trabot reads listed bonus issues, splits and news about them. When a listed one fits the price change, paper trades are adjusted by themselves. With real money it shows the ratio and waits for you.
+- **Learning:** the Scanner tests nine changes of its own on every followed setup and closed paper trade, with the same double test as the Stocks tab. A trade that was really made counts with its real result in both tabs, unless you closed it yourself.
+- The Scanner's days-long and monthly setups are followed with the target that real ones have.
+
+## Unreleased: every Scanner trade has a target
+- Stock trades held for days and monthly picks had no target. They now close at 5 times their planned loss, like the Stocks tab. Intraday trades (2 times) and option spreads (60% of the largest profit) already had one.
+- Open trades without a target get one when Trabot starts.
+
+## Unreleased: every limit checked, starting capital and full trade history on the Dashboard
+- Fixed: a waiting trade survived a change of strategy, a stock taken off your list, or turning a market off. It is now dropped, and the plan is made again with the new settings.
+- Fixed: a trade planned again after a change kept its old strategy, stop and price limit.
+- Fixed: on paper, switching to automatic mode left waiting trades asking for approval until they expired. They are now approved. Declined trades stay declined. With real money, waiting trades still need your approval, and automatic mode asks for confirmation first.
+- Fixed: a setting changed while the evening check was reading prices was ignored until the next evening. The check now starts again with the new settings.
+- Fixed: a page left open could undo limits changed somewhere else. Forms now send only what you edited and show the saved value everywhere else.
+- Going back to approval mode with real money no longer needs an authenticator code, and works even if the audit ledger is broken.
+- Real trades that were waiting for your approval still need it after they are cancelled and planned again, for example after turning the desk off and on.
+- A waiting trade that your new limits refuse is cancelled with the reason, instead of staying open for approval with its old quantity.
+- A target between 0 and 1 saved by an older version is raised to 1 when it loads.
+- Quantities of waiting trades follow a change of limits, but in approval mode they never grow past what you approved.
+- Real trades are sized to fit the server's limit for one order, instead of being refused.
+- Errors and confirmations of limits appear beside Save, in the page's own words.
+- A target must be 0 (none) or at least 1 time the planned loss.
+- Fixed: Approve is refused, with the reason, when the market is off or its daily loss limit was reached. Before, it did nothing.
+- Fixed: a confirmed split left a Scanner trade's target at the old price.
+- The fall that halts everything can't be set above 30% of the capital: of both markets on paper, and of the markets on real money.
+- The Dashboard shows each tab's starting capital (₹50,000 for the Stocks tab: ₹25,000 for each market), its mode, and every closed trade since the start, with a download (`/api/history`).
+- `backend/tests/test_limits_enforced.py` checks each limit by the trades it allows.
+
 ## Unreleased: a plain Nifty 50 fund as a seventh option
 - India's automatic choice can now pick NIFTYBEES, a fund that owns the whole Nifty 50, on paper only. It is held for as long as it is chosen, also in weak markets.
 - It must pass the same rule as the strategies. On the record to December 2026 it doesn't: +22% against +18% for a deposit over 36 months, which is too close to call. India stays in cash.
@@ -8,7 +41,22 @@
 ## Unreleased: skipped trades are logged, followed and learned from
 - A new **Decisions** tab charts how many potential trades Trabot found, took and skipped, why it skipped them, and what they would have made after costs.
 - After every close, Trabot tests a fixed list of changes to its own choices on those results. A change must pass twice, the second time only on later trades, and is dropped when later trades no longer agree. The tab lists each change.
-- On past prices, two changes passed: in India, Breakout skips stocks that move more than 4% a day, and in the US, Breakout skips stocks more than 40% above their 200-day average. Details are in `docs/SKIPPED_TRADES.md`.
+- On past prices no change passes twice with the new stops and targets, so Trabot starts without any. Six are marked as noticed and need a second pass on live trades. Details are in `docs/SKIPPED_TRADES.md`.
+
+## Unreleased: the Dashboard shows the Stocks and Scanner trades
+- Removed the old intraday engine: its strategies, agent switch, autonomy, session approvals, suggested trades, runtime settings, backtest and sandbox orders, with their routes. It kept trades only in memory and couldn't turn a suggestion into a trade.
+- The Dashboard now shows each desk's state and result, open, waiting and latest closed trades, and problems. Paper and real money are never added together.
+- The kill switch halts the Stocks tab (both books) and the Scanner. The halt survives restarts, and is cleared in each tab. There is no separate daily kill switch to release any more.
+- Global intelligence refreshes by itself all the time. Before, the agent had to be on.
+- The Options tab uses `UPSTOX_ANALYTICS_TOKEN`, so no second token is needed, and its default budget is the Scanner's options limit.
+- An error message stays until the next action, instead of disappearing after a few seconds.
+- Settings no longer used: `STARTING_CAPITAL`, `MAX_RISK_PER_TRADE`, `MAX_TRADES_PER_DAY`, `MAX_OPEN_POSITIONS`, `UPSTOX_MODE`, `UPSTOX_SANDBOX_TOKEN`, `LIVE_TRADING_ACK`. They can stay in an existing settings file.
+
+## Unreleased: stops and targets held at Upstox, and trailing stops
+- A real Indian purchase carries a trailing stop and a target that Upstox holds, so they work while Trabot is down. A watcher raises the stop, books sales that Upstox made and replaces orders that Upstox dropped (`backend/app/stocks/guards.py`). Upstox has no stop orders for US stocks. Not yet tested against a real account.
+- Every stop in the Stocks and Scanner tabs keeps its starting percentage below the highest price since the purchase and never moves down. Stock desk stops start further away, at the distance they used to trail.
+- Stock desk trades have a target, 5 times the planned loss by default. It is set beside the stop-loss on the Dashboard.
+- The try-outs start again with the new exits, and their shipped record was rebuilt. Comparison in `docs/STOCKS_DESK.md`.
 
 ## Unreleased: six strategies side by side
 - Four new stock strategies: Steady climbers, Dip in an uptrend, Quiet base breakout and Big move on heavy volume. The automatic choice weighs all six.

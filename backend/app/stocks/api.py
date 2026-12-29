@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config
+from ..friendly import sentence
 from .broker import BrokerSession, UpstoxBroker
 from .data import AlpacaUS, FrankfurterFx, UpstoxIndia
 from .engine import Desk, DeskError
@@ -109,7 +110,8 @@ def stop_losses() -> list[dict]:
     """The stop-loss settings of each book for the dashboard. The real one is listed once real money is in use."""
     live = live_desk()
     books = [desk()] + ([live] if live.active or live.store.one("SELECT 1 FROM positions") else [])
-    return [{"book": d.book, "off_until": d.stops_off_until, "max_pct": d.settings.max_stop_loss_pct} for d in books]
+    return [{"book": d.book, "off_until": d.stops_off_until, "max_pct": d.settings.max_stop_loss_pct,
+             "target_r": d.settings.target_r} for d in books]
 
 
 def emergency_halt() -> None:
@@ -126,8 +128,9 @@ def _do(action):
     except DeskError as e:
         raise HTTPException(409, str(e))
     except ValidationError as e:
-        first = e.errors()[0]
-        raise HTTPException(422, f"{'.'.join(map(str, first['loc']))}: {first['msg'].removeprefix('Value error, ')}".lstrip(": "))
+        raise HTTPException(422, sentence(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 def _market_view(d: Desk, code: str) -> dict:
@@ -171,12 +174,12 @@ def _live_view(d: LiveDesk) -> dict:
 def overview(book: Book | None = None):
     d, live = _book(book), live_desk()
     s = d.store
-    return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "settings": d.settings.model_dump(),
+    return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "most_drawdown": d.most_drawdown(), "settings": d.settings.model_dump(),
             "strategies": {"AUTO": "Automatic: Trabot chooses, or stays in cash", **{k: v.label for k, v in STRATEGIES.items()}},
             "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
             "stops_off_until": d.stops_off_until,
-            "positions": [{**p, "stop": d.stop_price(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
+            "positions": [{**p, "stop": d.stop_price(p), "at_broker": d.at_broker(p), "net_now": d.net_now(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],
             "orders": s.all("SELECT * FROM orders WHERE side='BUY' ORDER BY session_day DESC, rowid LIMIT 40"),
             "trades": s.all("SELECT * FROM trades ORDER BY id DESC LIMIT 50"),
             "alerts": s.all("SELECT * FROM alerts ORDER BY level, since"),
@@ -299,6 +302,13 @@ def live_stops_off():
 @router.patch("/live/settings", dependencies=[Depends(require_recent_mfa)])
 def live_settings(changes: dict):
     return _do(lambda: live_desk().update_settings(changes)).model_dump()
+
+
+@router.post("/live/ask-first")
+def live_ask_first():
+    """Approval mode for real money."""
+    _do(live_desk().ask_first)
+    return {"mode": "SEMI"}
 
 
 @router.post("/live/halt/clear", dependencies=[Depends(require_recent_mfa)])

@@ -1,7 +1,7 @@
 """Portfolio backtest over daily bars using the same rules, sizing and costs as the live desk.
 
 Signals use a completed close and fill at the next open. If that open is above
-the entry limit the trade is skipped. A stop that gaps fills at the open. Sale
+the entry limit the trade is skipped. A stop or target that gaps fills at the open, and if one day touches both, the stop counts. Sale
 proceeds settle on the next session. Results are not predictive.
 
 CLI: python -m app.stocks.backtest IN <folder-or-csv> [--strategy MOMENTUM] [--from 2015-01-01] [--to ...]
@@ -20,7 +20,8 @@ from pathlib import Path
 from .costs import order_charges
 from .markets import MARKETS
 from .sizing import size_position
-from .strategies import STOCK_STRATEGIES, STRATEGIES, Bar, Strategy, find_entry, market_healthy, should_exit, trailing_stop
+from .strategies import (STOCK_STRATEGIES, STRATEGIES, TARGET_R, Bar, Strategy, day_exit, find_entry, market_healthy,
+                         should_exit, trailing_stop)
 
 
 def clean(bars: list[Bar]) -> list[Bar]:
@@ -52,7 +53,7 @@ def load(path: str) -> dict[str, list[Bar]]:
 
 def run(market_code: str, data: dict[str, list[Bar]], strategy: Strategy, capital: float,
         risk: float, max_positions: int, max_cost_to_risk: float = 0.25, slippage_bps: float = 5.0,
-        max_stop_loss_pct: float = 20,
+        max_stop_loss_pct: float = 20, target_r: float = TARGET_R,
         start: date | None = None, end: date | None = None) -> dict:
     market = MARKETS[market_code]
     window = strategy.warmup + 20
@@ -107,12 +108,13 @@ def run(market_code: str, data: dict[str, list[Bar]], strategy: Strategy, capita
             fee = order_charges(market_code, "BUY", price, size.qty)
             cash -= price * size.qty + fee
             held[sym] = {"qty": size.qty, "entry": price, "fee": fee, "stop": price - distance,
+                         "target": price + target_r * distance if target_r else None,
                          "high": price, "day": day, "exit": None, "mark": price}
-        # 2. During the day: stops.
+        # 2. During the day: stops and targets.
         for sym in list(held):
-            if sym in today and today[sym].low <= held[sym]["stop"]:
-                sell(sym, min(today[sym].open, held[sym]["stop"]) if held[sym]["day"] != day
-                     else held[sym]["stop"], day, "Stop")
+            p = held[sym]
+            if sym in today and (out := day_exit(today[sym], p["stop"], p["target"], p["day"] == day)):
+                sell(sym, out[0], day, out[1])
         # 3. Close: trail stops and look for tomorrow's entries.
         for sym, p in held.items():
             if sym in history:

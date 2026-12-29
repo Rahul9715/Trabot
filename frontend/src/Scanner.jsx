@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useState} from 'react';
+import {NumberField,SaveBar,useEdits} from './SettingsForm.jsx';
 
 const money=(n,cur)=>n==null?'—':(cur==='USD'?'$':'₹')+Math.abs(Number(n)).toLocaleString(cur==='USD'?'en-US':'en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const rupees=n=>n==null?'—':(n<0?'−₹':'+₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
@@ -12,10 +13,10 @@ const EVIDENCE={
   INTRADAY:'About break-even in a small test (119 trades, 2023 to 2024). No proven edge.',
   SWING:'Lost money on unseen prices from 2022 to 2026.',
   SWING_US:'Lost money on unseen prices from 2018 to 2026.',
-  MONTHLY:'About level with a Nifty 50 fund: +43% against +46% from Nov 2022 to Dec 2026, in 78 trades. It fell 37% at its worst.',
+  MONTHLY:'With the trailing stop and target it uses now, it lost 4% from Nov 2022 to Dec 2026, while a Nifty 50 fund made 46%. With a stop that stayed put and no target, it made 43%.',
   OPTIONS:'About break-even on Nifty from 2022 to 2026, with large swings. Not tested on stock options.',
 };
-const FIELDS=[['risk_per_trade','Risk per trade (₹)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
+const FIELDS=[['risk_per_trade','Risk per trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
 
 function what(t){
   if(!t.legs) return `${t.direction>0?'Bought':'Sold short'} ${t.qty}`;
@@ -26,11 +27,12 @@ function what(t){
 export function ScannerTab({call}){
   const [d,setD]=useState(null);
   const [err,setErr]=useState('');
+  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
   const [pick,setPick]=useState('MONTHLY');
   const load=useCallback(async()=>{
-    try{setD(await call('/api/scanner/overview'));}catch(e){setErr(e.message);}
+    try{setD(await call('/api/scanner/overview'));setLost('');}catch(e){setLost(e.message);}
   },[]);
   useEffect(()=>{load();const t=setInterval(load,5000);return()=>clearInterval(t)},[load]);
   async function act(path,body,done,method='POST'){
@@ -38,12 +40,13 @@ export function ScannerTab({call}){
     try{await call('/api/scanner'+path,method,body??{});setNote(done);await load();}
     catch(e){setErr(e.message);}finally{setBusy(false)}
   }
-  if(!d) return <section className="panel">{err?<div className="error">{err}</div>:<p className="muted">Loading the scanner…</p>}</section>;
+  if(!d) return <section className="panel">{lost?<div className="error">{lost}</div>:<p className="muted">Loading the scanner…</p>}</section>;
 
   const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
   const stopped=d.halted||d.styles.some(s=>s.stopped);
   const chosen=d.styles.find(s=>s.id===pick);
   return <>
+    {lost&&<div className="error" role="alert">This page couldn't be refreshed: {lost}</div>}
     {err&&<div className="error" role="alert">{err}</div>}
     {note&&<div className="notice" role="status">{note}</div>}
 
@@ -109,7 +112,7 @@ export function ScannerTab({call}){
         <td>{money(t.entry,c)}</td><td>{money(t.exit,c)}</td><td className={tone(t.pnl)}>{rupees(t.pnl)}</td><td>{t.exit_reason}</td><td>{when(t.closed_at)}</td></tr>})}</tbody></table></div>}
     </section>
 
-    <Limits d={d} act={act} busy={busy}/>
+    <Limits d={d} busy={busy} send={async changes=>{await call('/api/scanner/settings','PATCH',changes);await load()}}/>
     <section className="panel"><div className="panel-title"><span>Not available to you</span></div><ul className="small">{d.not_offered.map(x=><li key={x}>{x}</li>)}</ul></section>
   </>;
 }
@@ -121,26 +124,24 @@ function SplitForm({t,act,busy}){
     <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`/trades/${t.id}/split`,{ratio:Number(ratio)},`${t.symbol} is active again.`)}>Confirm</button></div>;
 }
 
-function Limits({d,act,busy}){
-  const fresh=()=>JSON.parse(JSON.stringify(d.settings));
-  const [f,setF]=useState(fresh);
-  const field=(label,value,onChange,step)=><div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} onChange={e=>onChange(e.target.value)}/></label></div>;
-  function save(){
-    const body={capital:Number(f.capital),daily_loss_limit:Number(f.daily_loss_limit),max_drawdown:Number(f.max_drawdown)};
-    d.styles.forEach(({id})=>{body[id]={trade:f[id].trade,...Object.fromEntries(FIELDS.map(([k])=>[k,Number(f[id][k])]))}});
-    act('/settings',body,'Limits saved.','PATCH');
-  }
+function Limits({d,send,busy}){
+  const form=useEdits(d.settings);
+  const field=(style,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
   return <section className="panel">
-    <div className="panel-title"><span>Limits</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
+    <div className="panel-title"><span>Limits</span></div>
     <p className="muted">Each style has its own paper account, so you can compare them fairly.</p>
     <div className="config-grid">
-      {field('Paper capital for each style (₹)',f.capital,v=>setF(p=>({...p,capital:v})),1000)}
-      {field('Stop a style for the day after losing (₹)',f.daily_loss_limit,v=>setF(p=>({...p,daily_loss_limit:v})),500)}
-      {field('Stop a style after falling this far from its best (₹). Monthly picks stop at 45% instead',f.max_drawdown,v=>setF(p=>({...p,max_drawdown:v})),500)}
+      {field(null,'capital','Paper capital for each style (₹)',1000)}
+      {field(null,'daily_loss_limit','Stop a style for the day after losing (₹)',500)}
+      {field(null,'max_drawdown','Stop a style after falling this far from its best (₹). Monthly picks stop at 45% instead',500)}
     </div>
-    <div className="scan-styles">{d.styles.map(({id,label})=><fieldset key={id} className="stock-fieldset"><legend>{label}</legend>
-      <label className="toggle-row"><input type="checkbox" checked={f[id].trade} onChange={e=>setF(p=>({...p,[id]:{...p[id],trade:e.target.checked}}))}/> <span>Paper trade these setups</span></label>
-      {FIELDS.map(([k,name,step])=><React.Fragment key={k}>{field(name,f[id][k],v=>setF(p=>({...p,[id]:{...p[id],[k]:v}})),step)}</React.Fragment>)}
-    </fieldset>)}</div>
+    <div className="scan-styles">{d.styles.map(({id,label})=>{
+      const over=Number(form.get(id,'risk_per_trade'))>Number(form.get(null,'daily_loss_limit'));
+      const help=[id==='OPTIONS'&&'One Nifty spread can lose about ₹5,000, so a smaller amount finds few or no trades.',over&&'One full loss passes the daily limit, so this style then stops for the day.'].filter(Boolean).join(' ');
+      return <fieldset key={id} className="stock-fieldset"><legend>{label}</legend>
+      <label className="toggle-row"><input type="checkbox" checked={form.get(id,'trade')} onChange={e=>form.set(id,'trade',e.target.checked)}/> <span>Paper trade these setups</span></label>
+      {FIELDS.map(([k,name,step])=>field(id,k,name,step,k==='risk_per_trade'?help:null))}
+    </fieldset>})}</div>
+    <SaveBar form={form} busy={busy} send={send} done="Limits saved."/>
   </section>;
 }

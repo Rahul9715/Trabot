@@ -38,7 +38,14 @@ It uses the same read-only keys as the stock desk: `UPSTOX_ANALYTICS_TOKEN`, and
    missed is caught up the next time it runs.
 2. **In the session** it enters setups at live prices, best-ranked first, and records why any setup was skipped.
 3. **Every 15 seconds** it checks open trades. Stops, targets and time limits work even when trading is off,
-   halted or locked, and even if another step fails.
+   halted or locked, and even if another step fails. Every stop keeps its starting percentage from the best price
+   since the trade opened, so it only moves in the trade's favour. Every trade also closes at its target:
+
+   | Style | Target |
+   |---|---|
+   | Intraday | 2 times the planned loss |
+   | Held for days, and monthly | 5 times the planned loss. With the monthly stop of 20%, that is double the purchase price |
+   | Options | 60% of the spread's largest possible profit |
 
 Each style has its own ₹50,000 paper account, so their results can be compared. That is more paper money in
 total than the real account would hold.
@@ -46,9 +53,15 @@ total than the real account would hold.
 ### Safety
 - One setup can open at most one trade, enforced by the database.
 - A price older than two minutes never opens or closes a trade. An alert says the stop can't be checked.
+- An option spread also needs a trade in both options within two minutes, because an index quote always looks live.
+- A holiday that NSE announces during the year is read from Upstox and added to the calendar.
 - An entry needs a working audit ledger. An exit doesn't.
 - A 30% overnight jump, or a previous close that the exchange has changed by more than 8%, pauses the trade until
-  you say whether it was a split or bonus. The second check only works for Indian stocks.
+  you say whether it was a split or bonus. The second check only works for Indian stocks. When a bonus or split that
+  Upstox or Alpaca lists fits the change, the trade is adjusted by itself.
+- Index options are sold at 3:10 PM on the last session before expiry day, and stock options a week before expiry. If that
+  was missed, they go 15 minutes into the next session. An index spread needs 3 sessions until then to be bought.
+- Close to expiry, an option that nobody bids for and that is worth nothing counts as zero, so the trade can still end.
 - An option trade that can't be sold before expiry is closed at what the options were worth, from the underlying's
   closing price that day. NSE settles on the last half hour's average, so the real amount can differ a little.
 - Each style stops for the day at the daily loss limit, and stops completely at the drawdown limit.
@@ -94,6 +107,16 @@ R is the planned loss. The results for a single position don't compound.
 
 The days-long rules above were tested on the 500 most traded stocks, not 1,000.
 
+Trailing stops and targets were checked for the days-long rules in India on about 1,000 stocks, November 2022 to December
+2026, with one ₹50,000 position. They still lose, so they stay list only. These weren't tested again for the US.
+
+| Rule | Before | Trailing stop | Trailing stop and target (now used) |
+|---|---|---|---|
+| 20-day high | −78% | −86% | −86% |
+| Dip in an uptrend | +15% | +16% | +12% |
+
+The dip rule's single position was lucky: over all its trades it lost 0.08R a trade in the later half.
+
 **Monthly momentum is a lead, not a proven edge.** A review found that the first result published here, +130% with
 2 stocks, came from two trades (CUPID and RVNL). Without those two stocks it lost 38%. It also bought cash funds,
 which look strong to this rule because they hardly move, and the live limits would have stopped it early. Funds are
@@ -110,6 +133,13 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
   Its monthly lead over the fund has t = 0.14. About 2 is the usual bar. With 2 stocks it made +174%, with t = 1.22.
 - The default is 5 stocks although 2 did better, because 2 stocks depend on one or two lucky trades. Five also give
   about three times as many trades to judge it by.
+- **Trailing the stop makes this rule worse.** The results above are with a stop that stays 20% below the purchase. The
+  stop now trails 20% below the highest price, like every other stop. The same continuous run then lost 8% instead of
+  making 43%, and the 14 later runs had a median of −10% instead of +33%. Before that, 2011 to October 2022, it made
+  +307% instead of +476%.
+- **A target of 5 times the planned loss, used since then,** changes little with the trailing stop: −4% instead of −8% from
+  Nov 2022, and +342% instead of +307% before that. With 3 times, it is about 0% and +244%. With the stop that stays 20%
+  below the purchase, the target makes +26% instead of +43% from Nov 2022, and +606% instead of +476% before that.
 - Overlapping 36-month runs share most of their trades, so 14 runs are not 14 separate tests.
 - Many versions have now been compared on the later period (6 or 12 months, 1 to 10 stocks, with and without funds).
   It is no longer unseen for this rule.
@@ -119,8 +149,20 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
 **Intraday:** 119 trades in 99 stocks, September 2023 to February 2024. +0.10R a trade in the first half and
 −0.01R in the second. That is break-even, on too little data to say more. The rule was picked from 12 versions.
 
-**Options:** 297 Nifty spreads, February 2022 to November 2026. −0.05R a trade in the first half (−₹30,274) and
-+0.03R in the second (+₹13,389), with the live limits of ₹5,000 risk and ₹50,000. Break-even, with large swings. The rule was picked from about 24 versions. The
+**Options:** 220 Nifty spreads, February 2022 to November 2026, closed the afternoon before expiry and with trailing
+stops, as the Scanner trades now. −0.07R a trade in the first half (−₹32,655) and −0.03R in the second (−₹16,306), with
+the live limits of ₹5,000 risk and ₹50,000. That is a small loss on average, so this style is worth watching on paper only.
+
+| Version | Trades | First half | Second half |
+|---|---|---|---|
+| Held to expiry morning, fixed stop (first version) | 293 | −₹30,274 | +₹13,389 |
+| Held to expiry morning, trailing stop | 303 | −₹50,534 | +₹24,338 |
+| Out the afternoon before, fixed stop | 218 | −₹37,340 | −₹19,544 |
+| **Out the afternoon before, trailing stop (now)** | 220 | −₹32,655 | −₹16,306 |
+
+Leaving early avoids the jumps of expiry day and trades that can't be closed. It didn't make more money. The rule was set
+before this comparison and wasn't tuned. The data only has the nearest expiry, so days when the Scanner would take the
+next week's options are left out. The entry rule was picked from about 24 versions. The
 data has no bid or ask, so half a percent either side was assumed. Narrower spreads that risk less money did
 clearly worse, because fees are fixed. Stock options were not tested, as no free data was found.
 
@@ -136,6 +178,9 @@ Dividends aren't included on either side. Nothing here predicts future results.
 These are third-party copies and were not checked against the exchanges.
 
 ## Limitations
+- Only Nifty itself was tested with options. Bonus, split and holiday answers from Upstox and Alpaca were tested with made-up
+  answers in the documented format, not with real ones.
+- The intraday and days-long results above were measured before their stops trailed. They haven't been repeated.
 - The live Upstox and Alpaca connections haven't been tested with real keys. Tests use made-up answers in the
   documented format.
 - Alpaca's free quotes come from one exchange (IEX), so US volume ranking is approximate.
