@@ -12,7 +12,7 @@ Real money covers the stock desk only. The intraday and options engines stay on 
 4. **US stocks:** activate them in Upstox and add dollars, or untick the US market in Trabot's limits. Money sent abroad falls under the [Liberalised Remittance Scheme](https://upstox.com/us-stocks/).
 5. **Trabot login:** the authenticator login must be installed. Without it the switch refuses.
 6. **Server setting:** on the Oracle server, run `sudo trabot live on`. Anywhere else, set `LIVE_TRADING_ENABLED=true` in `backend/.env` and restart. Turning this setting off also stops the stops on real positions, so close those first.
-7. **Every trading day:** choose **Log in to Upstox** in the Stocks tab. [The login ends at 3:30 AM India time](https://upstox.com/developer/api-documentation/get-token), so one login after that covers the Indian day and the US night.
+7. **Every trading day:** choose **Log in to Upstox** in the Stocks tab. [The login ends at 3:30 AM India time](https://upstox.com/developer/api-documentation/get-token), so one login after that covers the Indian day and the US night. Do it by 9 AM, before the market opens at 9:15.
 
 Then open **Stocks**, choose **Real money** next to India or the United States and type REAL MONEY. Each market has its own switch, so one can use real money while the other stays on paper.
 

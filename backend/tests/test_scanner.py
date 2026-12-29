@@ -401,6 +401,43 @@ def test_stop_sells_and_the_money_is_free_the_next_day(world):
     assert world.scanner.account("MONTHLY")["free"] > free + 6_000
 
 
+def test_monthly_picks_close_at_their_target(world):
+    t = bought(world)[0]
+    assert t["target"] == pytest.approx(t["entry"] + 5 * (t["entry"] - t["stop"]))  # five times the 20% stop
+    # Rises in steps, as a jump of 30% overnight would pause the trade.
+    for price, hour in ((t["entry"] * 1.25, 11), (t["entry"] * 1.6, 12), (t["target"] - 0.5, 13)):
+        world.feeds["IN"].live[t["key"]]["price"] = price
+        world.scanner.store.run("UPDATE paper_trades SET last_close=? WHERE id=?", price, t["id"])
+        world.cycle(f"2027-02-01T{hour}:00:00+05:30")
+        assert world.trades(id=t["id"])[0]["closed_at"] is None
+    world.feeds["IN"].live[t["key"]]["price"] = t["target"]
+    world.cycle("2027-02-01T14:00:00+05:30")
+    done = world.trades(id=t["id"])[0]
+    assert done["exit_reason"] == f"Target reached at {t['target']:.2f}" and done["pnl"] > 0
+
+
+def test_every_scanner_stock_style_has_a_target(world):
+    scanned(world)
+    s = world.scanner
+    s.switch(True)
+    x = dict(world.setups("MONTHLY")["S59"])
+    tick = s.feeds["IN"].ticks([x["key"]])[x["key"]]
+    got = []
+    s._open = lambda x, day, **row: got.append(row)
+    for style in ("SWING", "MONTHLY"):
+        s._enter_stock(style, {**x, "style": style, "stop_distance": tick.price * 0.05, "price": tick.price * 1.1}, tick, NEXT.isoformat())
+    assert len(got) == 2
+    for row in got:
+        assert row["target"] - row["entry"] == pytest.approx(5 * (row["entry"] - row["stop"]))
+
+
+def test_older_open_trades_get_a_target_on_restart(world):
+    t = bought(world)[0]
+    world.scanner.store.run("UPDATE paper_trades SET target=NULL, stop=stop*1.1")
+    type(world.scanner)(world.scanner.store, world.scanner.feeds, world.scanner.usd_inr, world.scanner.clock)
+    assert world.trades(id=t["id"])[0]["target"] == pytest.approx(t["target"])
+
+
 def test_stale_price_never_trades_and_raises_an_alert(world):
     t = bought(world)[0]
     world.feeds["IN"].live[t["key"]]["price"] = t["stop"] - 5

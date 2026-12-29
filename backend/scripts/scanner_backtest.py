@@ -94,14 +94,17 @@ def short_term_one(path: str) -> list[tuple]:
         if refusal:
             continue
         stop, high, held, leave, exit_ = entry - s.stop_distance, entry, 0, None, None
+        target = entry + rules.STOCK_TARGET_R * s.stop_distance
         for j in range(i, len(bars)):
             b = bars[j]
             if abs(b.close / bars[j - 1].close - 1) > 0.3:
                 break  # split or bad data: drop the trade
-            if leave or (j > i and b.open <= stop):
+            if leave or (j > i and not stop < b.open < target):
                 exit_ = b.open
             elif b.low <= stop:
                 exit_ = stop
+            elif b.high >= target:
+                exit_ = target
             if exit_:
                 break
             held += 1
@@ -231,6 +234,8 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                     sell(s, b.open, day)
                 elif b and b.low <= held[s]["stop"]:
                     sell(s, min(b.open, held[s]["stop"]), day)
+                elif b and b.high >= held[s]["target"]:
+                    sell(s, max(b.open, held[s]["target"]), day)
                 elif b:
                     held[s]["mark"] = b.close
                     held[s]["stop"], held[s]["high"] = raise_stop(held[s]["stop"], held[s]["high"], b.high)
@@ -245,7 +250,8 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                         if not refusal:
                             fee = costs.charges("MONTHLY", "BUY", price, qty)
                             cash -= price * qty + fee
-                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP), "high": price, "mark": b.close}
+                            held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP),
+                                       "target": price * (1 + rules.STOCK_TARGET_R * rules.MOMENTUM_STOP), "high": price, "mark": b.close}
             curve.append((day, cash + sum(p["qty"] * p["mark"] for p in held.values())))
     return curve, trades
 

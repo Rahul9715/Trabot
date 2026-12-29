@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: every Scanner trade has a target
+- Stock trades held for days and monthly picks had no target. They now close at 5 times their planned loss, like the Stocks tab. Intraday trades (2 times) and option spreads (60% of the largest profit) already had one.
+- Open trades without a target get one when Trabot starts.
+
 ## Unreleased: every limit checked, starting capital and full trade history on the Dashboard
 - Fixed: a waiting trade survived a change of strategy, a stock taken off your list, or turning a market off. It is now dropped, and the plan is made again with the new settings.
 - Fixed: a trade planned again after a change kept its old strategy, stop and price limit.
