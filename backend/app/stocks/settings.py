@@ -65,6 +65,13 @@ class DeskSettings(BaseModel):
         capital=25000, risk_per_trade=1000, daily_loss_limit=1500, max_positions=1,
         max_entries_per_day=1, symbols=US_LIST))
 
+    @field_validator("target_r")
+    @classmethod
+    def _target(cls, value: float) -> float:
+        if 0 < value < 1:  # a sale there would lose money after costs
+            raise ValueError("use 0 for no target, or 1 and above")
+        return value
+
     @model_validator(mode="after")
     def _fund(self):
         if self.US.strategy == "NIFTY50":
@@ -82,9 +89,4 @@ class DeskSettings(BaseModel):
                 data[key] = {**data[key], **value}
             else:
                 data[key] = value
-        new = DeskSettings.model_validate(data)
-        # Checked on changes only, so limits saved by an older version still load.
-        if new.max_drawdown > MAX_DRAWDOWN_SHARE * (new.IN.capital + new.US.capital):
-            raise ValueError(f"The fall that halts everything can't be more than {MAX_DRAWDOWN_SHARE:.0%} of the capital "
-                             "of both markets")
-        return new
+        return DeskSettings.model_validate(data)

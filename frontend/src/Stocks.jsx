@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useState} from 'react';
+import {NumberField,SaveBar,useEdits} from './SettingsForm.jsx';
 import {StockScore} from './StockScore.jsx';
 
 const money=(n,cur)=>n==null?'—':(cur==='USD'?'$':'₹')+Math.abs(Number(n)).toLocaleString(cur==='USD'?'en-US':'en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -7,6 +8,7 @@ const tone=n=>n==null||Math.abs(n)<0.005?'':n<0?'red':'green-text';
 const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
 const CUR={IN:'INR',US:'USD'};
 const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',SENT:'Sent to Upstox',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
+const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
 const FIELDS=[
   ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹, before costs)',50],['daily_loss_limit','Daily loss limit (₹)',50],
   ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
@@ -15,11 +17,13 @@ const FIELDS=[
 export function StocksTab({call}){
   const [d,setD]=useState(null);
   const [err,setErr]=useState('');
+  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
+  const [askAuto,setAskAuto]=useState(false);
   const [note,setNote]=useState('');
   const [busy,setBusy]=useState(false);
   const [view,setView]=useState(null); // null follows whichever book is switched on
   const load=useCallback(async()=>{
-    try{setD(await call('/api/stocks/overview'+(view?`?book=${view}`:'')));}catch(e){setErr(e.message);}
+    try{setD(await call('/api/stocks/overview'+(view?`?book=${view}`:'')));setLost('');}catch(e){setLost(e.message);}
   },[view]);
   useEffect(()=>{load();const t=setInterval(load,4000);return()=>clearInterval(t)},[load]);
   async function act(path,body,done,method='POST'){
@@ -29,18 +33,26 @@ export function StocksTab({call}){
     try{await call(url,method,body??{});setNote(done);await load();return true;}
     catch(e){setErr(e.message);return false;}finally{setBusy(false)}
   }
-  if(!d) return <section className="panel">{err?<div className="error">{err}</div>:<p className="muted">Loading the stock desk…</p>}</section>;
+  if(!d) return <section className="panel">{lost?<div className="error">{lost}</div>:<p className="muted">Loading the stock desk…</p>}</section>;
 
   const real=d.mode==='LIVE',live=d.live;
-  const saveSettings=(changes,done)=>act(real?'/live/settings':'/settings',changes,done,'PATCH');
+  const sendSettings=async changes=>{await call('/api/stocks'+(real?'/live/settings':'/settings'),'PATCH',changes);await load()};
   const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.'
     :d.stops_off_until?'Stop-losses are off.':'Open positions are still protected by their stops.';
   // The real book lists only markets that have used real money.
   const shown=d.markets.filter(m=>!real||live.markets[m.code].used);
   const auto=d.settings.mode==='AUTO';
   const waiting=d.orders.filter(o=>['PROPOSED','APPROVED','SENT'].includes(o.status));
+  const asks=waiting.filter(o=>o.status==='PROPOSED').length;
+  const setMode=(mode,done)=>act(real?'/live/settings':'/settings',{mode},done,'PATCH');
+  function pickMode(mode){
+    if(mode==='SEMI'){setAskAuto(false);return real?act('/live/ask-first',{},'Approval mode is on.'):setMode(mode,'Approval mode is on.');}
+    if(real) return setAskAuto(true);  // never on one key press
+    setMode(mode,`Automatic mode is on.${asks?` ${asks} waiting trade${asks===1?' was':'s were'} approved.`:''}`);
+  }
   const past=d.orders.filter(o=>!waiting.includes(o));
   return <>
+    {lost&&<div className="error" role="alert">This page couldn't be refreshed: {lost}</div>}
     {err&&<div className="error" role="alert">{err}</div>}
     {note&&<div className="notice" role="status">{note}</div>}
 
@@ -57,7 +69,7 @@ export function StocksTab({call}){
         </div>
         <div className="actions">
           <select className="mode-select stock-mode" aria-label="Trading mode" value={d.settings.mode} disabled={busy}
-            onChange={e=>saveSettings({mode:e.target.value},e.target.value==='AUTO'?'Automatic mode is on.':'Approval mode is on.')}>
+            onChange={e=>pickMode(e.target.value)}>
             <option value="SEMI">Approval: I approve each trade</option><option value="AUTO">Automatic: trade within my limits</option>
           </select>
           {d.halted?<button disabled={busy} onClick={()=>act(real?'/live/halt/clear':'/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
@@ -65,6 +77,11 @@ export function StocksTab({call}){
           {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Desk halted. Waiting trades were cancelled.')}>Halt now</button>}
         </div>
       </div>
+      {real&&askAuto&&!auto&&<div role="group" aria-label="Confirm automatic mode">
+        <p className="small">From now on Trabot places REAL orders without asking you, up to {rs(live.max_order_inr)} an order and {live.max_buys_per_day} purchases in 24 hours, within the limits below.</p>
+        {asks>0&&<p className="small">These waiting trades still need your approval: {waiting.filter(o=>o.status==='PROPOSED').map(o=>`${o.symbol}, up to ${o.qty} at ${money(o.limit_price,CUR[o.market])} or less`).join('; ')}.</p>}
+        <button className="danger" disabled={busy} onClick={async()=>{if(await setMode('AUTO','Automatic mode is on for real money.')) setAskAuto(false)}}>Place real orders automatically</button>{' '}
+        <button className="secondary" onClick={()=>setAskAuto(false)}>Keep approving each trade</button></div>}
       {d.alerts.length>0&&<ul className="stock-alerts">{d.alerts.map(a=><li key={a.market+a.code} className={a.level==='ERROR'?'bad':''}>
         <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
     </section>
@@ -77,20 +94,21 @@ export function StocksTab({call}){
       <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Why</th><th>Quantity</th><th>Pay up to</th><th>For session</th><th>Status</th><th></th></tr></thead>
       <tbody>{waiting.map(o=><tr key={o.id}>
         <td><b>{o.symbol}</b><div className="muted small">{o.market==='IN'?'India':'US'}</div></td>
-        <td className="why">{o.rationale}</td><td>{o.qty}</td><td>{money(o.limit_price,CUR[o.market])}</td><td>{o.session_day}</td>
+        <td className="why">{o.rationale}</td><td>{o.status==='SENT'?o.qty:`up to ${o.qty}`}</td><td>{money(o.limit_price,CUR[o.market])}</td><td>{o.session_day}</td>
         <td>{STATUS[o.status]}{o.note&&<div className="muted small">{o.note}</div>}</td>
         <td><div className="actions">
           {o.status==='PROPOSED'&&<button disabled={busy||!d.on||(!real&&live.markets[o.market].active)} onClick={()=>act(`/orders/${o.id}/decision`,{approve:true},`${o.symbol} approved.`)}>Approve</button>}
           <button className="secondary" disabled={busy||o.status==='SENT'} onClick={()=>act(`/orders/${o.id}/decision`,{approve:false},`${o.symbol} declined.`)}>Decline</button></div></td>
       </tr>)}</tbody></table></div>}
+      {waiting.length>0&&<p className="muted small">The quantity is worked out again at the purchase, within your limits. Trabot buys the best ones first, until your limit on open trades or new trades per day is reached.</p>}
     </section>
 
     <section className="panel">
       <div className="panel-title"><span>Open positions ({d.positions.length})</span></div>
       {d.stops_off_until&&<p className="red small">Stop-losses are OFF until {when(d.stops_off_until)} your time. Turn them on in the Dashboard tab.</p>}
       {d.positions.length===0?<p className="muted">No open positions.</p>:
-      <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Last price</th><th>Stop, trailing</th><th>Target</th><th>P&amp;L before exit costs</th><th></th></tr></thead>
-      <tbody>{d.positions.map(p=>{const c=CUR[p.market],pnl=(p.mark-p.entry)*p.qty-p.entry_charges;return <tr key={p.market+p.symbol}>
+      <div className="table-wrap"><table><thead><tr><th>Stock</th><th>Quantity</th><th>Bought at</th><th>Last price</th><th>Stop, trailing</th><th>Target</th><th>P&amp;L if sold now</th><th></th></tr></thead>
+      <tbody>{d.positions.map(p=>{const c=CUR[p.market],pnl=p.net_now;return <tr key={p.market+p.symbol}>
         <td><b>{p.symbol}</b><div className="muted small">{p.market==='IN'?'India':'US'}</div></td><td>{p.qty}</td><td>{money(p.entry,c)}</td>
         <td>{money(p.mark,c)}<div className="muted small">{when(p.mark_at)}</div></td><td>{money(p.stop,c)}{d.stops_off_until&&<div className="red small">Off</div>}
           {real&&(p.at_broker?<div className="small">At Upstox: {money(p.at_broker.stop,c)}</div>:<div className="red small">Only Trabot watches it</div>)}</td>
@@ -113,7 +131,7 @@ export function StocksTab({call}){
 
     <StockScore call={call}/>
 
-    <SettingsPanel key={d.mode} d={d} save={saveSettings} busy={busy}/>
+    <SettingsPanel key={d.mode} d={d} send={sendSettings} busy={busy}/>
   </>;
 }
 
@@ -242,30 +260,26 @@ function SettingsPanel(props){
   return codes.length>0?<SettingsForm key={codes.join()} {...props} codes={codes}/>:null;
 }
 
-function SettingsForm({d,codes,save:send,busy}){
-  const fresh=()=>JSON.parse(JSON.stringify(d.settings));
-  const [f,setF]=useState(fresh);
-  const set=(code,k,v)=>setF(p=>code?({...p,[code]:{...p[code],[k]:v}}):({...p,[k]:v}));
-  async function save(){
-    const market=c=>({...f[c],...Object.fromEntries(FIELDS.map(([k])=>[k,Number(f[c][k])])),
-      symbols:Array.isArray(f[c].symbols)?f[c].symbols:f[c].symbols.split(/[\s,]+/).filter(Boolean)});
-    await send({max_drawdown:Number(f.max_drawdown),max_cost_to_risk:Number(f.max_cost_to_risk),...Object.fromEntries(codes.map(c=>[c,market(c)]))},'Settings saved.');
-  }
-  const field=(label,value,onChange,step)=><div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} onChange={e=>onChange(e.target.value)}/></label></div>;
+function SettingsForm({d,codes,send,busy}){
+  const form=useEdits(d.settings),real=d.mode==='LIVE';
+  const field=(code,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(code,k)} onChange={v=>form.set(code,k,v)} help={help}/>;
+  const list=v=>Array.isArray(v)?v.join(' '):v;
+  const save=edits=>send(Object.fromEntries(Object.entries(edits).map(([k,v])=>[k,typeof v?.symbols==='string'?{...v,symbols:v.symbols.split(/[\s,]+/).filter(Boolean)}:v])));
   return <section className="panel">
-    <div className="panel-title"><span>{d.mode==='LIVE'?'Real-money limits and watchlists':'Limits and watchlists'}</span><div className="actions"><button disabled={busy} onClick={save}>Save</button><button className="secondary" onClick={()=>setF(fresh())}>Undo changes</button></div></div>
+    <div className="panel-title"><span>{real?'Real-money limits and watchlists':'Limits and watchlists'}</span></div>
     <div className="config-grid">
-      {field('Halt everything after losing this much from the peak (₹, at most 30% of the capital)',f.max_drawdown,v=>set(null,'max_drawdown',v),500)}
-      {field('Skip a trade if costs exceed this share of its risk (0.25 = 25%)',f.max_cost_to_risk,v=>set(null,'max_cost_to_risk',v),0.05)}
+      {field(null,'max_drawdown',`Halt everything after losing this much from the peak (₹, at most ${rs(d.most_drawdown)})`,500,`That is 30% of the ${real?'capital on real money':'capital of both markets'}.`)}
+      {field(null,'max_cost_to_risk','Skip a trade if costs exceed this share of its risk (0.25 = 25%)',0.05)}
     </div>
-    <div className="stock-markets">{codes.map(c=><fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
-      <label className="toggle-row"><input type="checkbox" checked={f[c].enabled} onChange={e=>set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
-      {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
-      <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>
-        {Object.entries(d.strategies).filter(([k])=>k!=='NIFTY50'||(c==='IN'&&d.mode!=='LIVE')).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
-      <div className="config-field"><label>Stocks to check<select className="mode-select" value={f[c].universe} onChange={e=>set(c,'universe',e.target.value)}>
+    <div className="stock-markets">{codes.map(c=>{const overOrder=real&&Number(form.get(c,'capital'))/Number(form.get(c,'max_positions'))>d.live.max_order_inr;return <fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
+      <label className="toggle-row"><input type="checkbox" checked={form.get(c,'enabled')} onChange={e=>form.set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
+      {FIELDS.map(([k,label,step])=>field(c,k,label,step,k==='max_positions'&&overOrder?`The server allows at most ${rs(d.live.max_order_inr)} in one real order, so each trade stays below that.`:null))}
+      <div className="config-field"><label>Strategy<select className="mode-select" value={form.get(c,'strategy')} onChange={e=>form.set(c,'strategy',e.target.value)}>
+        {Object.entries(d.strategies).filter(([k])=>k!=='NIFTY50'||(c==='IN'&&!real)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
+      <div className="config-field"><label>Stocks to check<select className="mode-select" value={form.get(c,'universe')} onChange={e=>form.set(c,'universe',e.target.value)}>
         <option value="ALL">{c==='IN'?'All liquid NSE stocks (about 1,000)':'The 1,000 most traded US stocks'}</option><option value="LIST">Only my own list</option></select></label></div>
-      {f[c].universe==='LIST'&&<div className="config-field"><label>My list<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>}
-    </fieldset>)}</div>
+      {form.get(c,'universe')==='LIST'&&<div className="config-field"><label>My list<textarea rows="4" value={list(form.get(c,'symbols'))} onChange={e=>form.set(c,'symbols',e.target.value)}/></label></div>}
+    </fieldset>})}</div>
+    <SaveBar form={form} busy={busy} send={save} done="Settings saved."/>
   </section>;
 }

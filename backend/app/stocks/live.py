@@ -106,6 +106,19 @@ class LiveDesk(Desk):
         if self.store.get(f"limits:{code}"):  # a market that was never real holds no money here
             super()._fund(code, target_inr)
 
+    def _capital_markets(self) -> list[str]:
+        """Only markets on real money count. With none on, the ones that would come back."""
+        return [c for c in MARKETS if self.store.get(f"active:{c}", False)] or \
+            [c for c in MARKETS if self.store.get(f"limits:{c}")] or list(MARKETS)
+
+    def _most_value(self, cfg, account: dict) -> float:
+        """Also inside the server's limit for one order, less 1% for rounding up to a valid price step."""
+        return min(super()._most_value(cfg, account), 0.99 * self.max_order_inr / account["fx"])
+
+    def ask_first(self) -> None:
+        """Back to approving each trade. This only makes things safer, so it needs no authenticator code."""
+        self.update_settings({"mode": "SEMI"})
+
     def blockers(self) -> list[str]:
         """What still stops a switch to real money in any market, without asking Upstox."""
         out = []
@@ -133,6 +146,8 @@ class LiveDesk(Desk):
         except DataError as e:
             raise DeskError(f"{MARKETS[code].name} isn't ready: {e}") from e
         with self.lock, self.store.tx():
+            already_on = self.is_on
+            self.store.put(f"active:{code}", True)
             limits = self.paper.settings
             changes: dict = {"mode": "SEMI"}  # always start in approval mode
             if self.store.get("settings") is None:
@@ -143,10 +158,10 @@ class LiveDesk(Desk):
                     changes[code]["strategy"] = "AUTO"
                 self.store.put(f"limits:{code}", True)
             changes[code] = {**changes.get(code, {}), "enabled": True}
+            planned = self.settings.patched(changes)
+            changes["max_drawdown"] = min(planned.max_drawdown, self.most_drawdown(planned))
             self.update_settings(changes)
             self._event("STOCKS_REAL_MONEY_ON", {"market": code}, actor="user")
-            already_on = self.is_on
-            self.store.put(f"active:{code}", True)
             if already_on:
                 self._rescan(code)
             else:
@@ -162,6 +177,8 @@ class LiveDesk(Desk):
                 self._cancel_open("Switched to paper", c)
             if not self.active:
                 self.store.put("on", False)
+            elif self.settings.max_drawdown > (most := self.most_drawdown()):  # less capital is on real money now
+                self.store.put("settings", {**self.settings.model_dump(), "max_drawdown": most})
         for c in codes:
             self._cancel_buys(c)
             self.paper._rescan(c)  # paper trading takes over again if the paper desk is on
