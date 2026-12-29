@@ -19,6 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from ..audit import record_event
+from ..stocks import chances
 from ..stocks.data import DataError
 from ..stocks.markets import MARKETS, CalendarError, Market, Session
 from ..stocks.store import Store, utcnow
@@ -79,7 +80,7 @@ class Scanner:
         self.lock = threading.RLock()
         self._retry: dict[str, datetime] = {}
         with store._connection() as c:
-            c.executescript(SCHEMA)
+            c.executescript(SCHEMA + chances.SCHEMA)
 
     # ── settings and controls ───────────────────────────────────────────────
     @property
@@ -201,6 +202,8 @@ class Scanner:
                 return
             # Separate steps, so a failure in one can never stop position protection.
             steps = [("scan", lambda: self._scan(market))]
+            if code == "IN":
+                steps.append(("results", lambda: self._intraday_results(market)))
             if session:
                 steps = [("quotes", lambda: self._manage(market, session)), ("limits", lambda: self._limits(market, session)),
                          ("stocks", lambda: self._enter_stocks(market, session))] + steps
@@ -260,6 +263,8 @@ class Scanner:
         self._retry.pop(code)
         universe, nxt = feed.universe(market.local_date(now)), market.next_session(done.day)
         with self.store.tx() as c:
+            for symbol in batch:
+                self._follow(c, market, done.day, symbol, ready.get(symbol))
             for symbol, b in ready.items():
                 self._after_close(c, market, symbol, b)
                 if len(b) < 21:
@@ -269,7 +274,8 @@ class Scanner:
                 c.execute("INSERT OR REPLACE INTO stats VALUES (?,?,?,?,?,?,?)",
                           (code, symbol, keys[symbol], done.day.isoformat(), volume, turnover, rules.atr(b)))
                 if symbol in state["stocks"] and (s := rules.short_term(b[-rules.WARMUP:])):
-                    self._list(c, SWING_US if code == "US" else SWING, code, symbol, keys[symbol], s, nxt.day)
+                    self._list(c, SWING_US if code == "US" else SWING, code, symbol, keys[symbol], s, nxt.day,
+                               found=(done.day, b[-1].close))
                 if code == "IN" and symbol in state["stocks"]:
                     above = len(b) >= 200 and b[-1].close > rules.sma(b, 200)
                     state["ranks"][symbol] = [turnover, above, rules.momentum(b), b[-1].close]
@@ -303,7 +309,10 @@ class Scanner:
             raise DataError(f"Only {len(stocks)} liquid stocks have {done.day} prices, so the scan will be tried again")
         held = {t["symbol"]: t["key"] for t in self.store.all(
             "SELECT symbol, key FROM paper_trades WHERE market=? AND closed_at IS NULL AND legs IS NULL", code)}
-        keys = {**held, **{u.symbol: u.key for u in universe.underlyings.values()},
+        followed = {x["symbol"]: x["key"] for x in self.store.all(
+            "SELECT DISTINCT c.symbol, s.key FROM chances c JOIN setups s ON s.id=c.ref WHERE c.market=? AND c.source!=? "
+            "AND c.status IN ('WAITING','OPEN')", code, INTRADAY)}
+        keys = {**followed, **held, **{u.symbol: u.key for u in universe.underlyings.values()},
                 **{s: universe.keys[s] for s in stocks}}
         state = {"day": done.day.isoformat(), "listed": len(universe.keys), "liquid": len(stocks),
                  "underlyings": len(universe.underlyings), "stocks": stocks, "keys": keys, "todo": list(keys),
@@ -336,14 +345,71 @@ class Scanner:
                 self._list(c, MONTHLY, market.code, symbol, state["keys"][symbol], rules.Signal(
                     rules.MOMENTUM, 1, close * (1 + MONTHLY_MAX_GAP), close * rules.MOMENTUM_STOP, 1 / place,
                     f"Number {place} for twelve-month momentum on {saved['ranked_on']}, among the "
-                    f"{rules.MOMENTUM_UNIVERSE} most traded stocks."), nxt)
+                    f"{rules.MOMENTUM_UNIVERSE} most traded stocks."), nxt, found=(done, close))
 
     def _list(self, c, style: str, code: str, symbol: str, key: str, s: rules.Signal, day: date,
-              traded: bool = True, note: str = "") -> None:
-        c.execute("INSERT OR IGNORE INTO setups (id,style,market,symbol,key,rule,direction,session_day,price,"
+              traded: bool = True, note: str = "", found: tuple[date, float] | None = None) -> None:
+        """Save a setup. With found (the day and the price then), it is also followed to see what it would have made."""
+        setup_id = uuid.uuid4().hex
+        new = c.execute("INSERT OR IGNORE INTO setups (id,style,market,symbol,key,rule,direction,session_day,price,"
                   "stop_distance,score,why,status,note,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (uuid.uuid4().hex, style, code, symbol, key, s.rule, s.direction, day.isoformat(), s.price,
-                   s.stop_distance, s.score, s.why, "WAITING" if traded else "LISTED", "" if traded else note, utcnow()))
+                  (setup_id, style, code, symbol, key, s.rule, s.direction, day.isoformat(), s.price,
+                   s.stop_distance, s.score, s.why, "WAITING" if traded else "LISTED", "" if traded else note, utcnow())).rowcount
+        fx = self.usd_inr() if code == "US" else 1.0
+        if not new or not found or not fx or c.execute(
+                "SELECT 1 FROM chances WHERE source=? AND symbol=? AND strategy=? AND status IN ('WAITING','OPEN')",
+                (style, symbol, s.rule)).fetchone():
+            return
+        cfg = self.settings.style(style)
+        room = max(self.account(style)["equity"], 0) or self.settings.capital
+        chances.add(c, source=style, market=code, symbol=symbol, strategy=s.rule, signal_day=found[0].isoformat(),
+                    session_day=day.isoformat(), reason="SETUP", why=s.why, direction=s.direction, ref=setup_id,
+                    value=min(cfg.risk_per_trade / s.stop_distance * s.price, room / cfg.max_positions) / fx,
+                    stop_distance=s.stop_distance, limit_price=s.price, mark=found[1])
+
+    # ── what each setup would have made, traded or not ──────────────────────
+    def _rules(self, style: str, rule: str) -> chances.Rules:
+        def after_close(bars, stop, high, opened):
+            high = max(high, bars[-1].close)
+            if rule == rules.BREAKOUT:
+                stop = max(stop, high - rules.STOP_ATR * rules.atr(bars))
+            held = sum(b.day >= opened for b in bars[-30:])
+            if style == MONTHLY:
+                return stop, high, "Next monthly review" if held >= rules.MOMENTUM_REVIEW else None
+            return stop, high, rules.short_term_exit(rule, bars, held)
+        return chances.Rules(after_close, lambda side, price, qty: costs.charges(style, side, price, qty))
+
+    def _follow(self, c, market: Market, day: date, symbol: str, bars: list | None) -> None:
+        for x in self.store.all("SELECT * FROM chances WHERE market=? AND symbol=? AND source!=? AND signal_day<? AND "
+                                "status IN ('WAITING','OPEN')", market.code, symbol, INTRADAY, day.isoformat()):
+            chances.save(c, chances.follow(x, bars, day, self._rules(x["source"], x["strategy"])))
+
+    def _intraday_results(self, market: Market) -> bool | None:
+        """After the close, replay the day's intraday setups on one-minute prices."""
+        now, done, late = self.clock(), market.last_completed(self.clock()), []
+        if now < done.close + SCAN_DELAY:
+            return None
+        if now < self._retry.get("results", now):
+            return False
+        for x in self.store.all("SELECT c.*, s.key FROM chances c JOIN setups s ON s.id=c.ref WHERE c.source=? AND "
+                                "c.status='WAITING' AND c.signal_day<=?", INTRADAY, done.day.isoformat()):
+            day = date.fromisoformat(x["signal_day"])
+            bars = self.feeds["IN"].minutes(x["key"], day)
+            if not bars and day == done.day:
+                late.append(x["symbol"])
+                continue
+            got = rules.intraday_result(x, bars) if bars else "No one-minute prices were available"
+            if isinstance(got, str):
+                x.update(status=chances.MISSED, leave=got)
+            else:
+                x.update(status=chances.DONE, entry=got[0], mark=got[1], leave=got[2], opened=x["signal_day"], closed=x["signal_day"])
+                x.update(chances.result(x, got[1], self._rules(INTRADAY, x["strategy"])))
+            with self.store.tx() as c:
+                chances.save(c, x)
+        if late:
+            self._retry["results"] = now + SCAN_RETRY
+            raise DataError(f"Waiting for one-minute prices for {', '.join(late)}")
+        return None
 
     def _after_close(self, c, market: Market, symbol: str, bars: list) -> None:
         """Move trailing stops and set rule-based exits for a held stock. Monthly picks leave in _monthly."""
@@ -444,7 +510,8 @@ class Scanner:
         with self.store.tx() as c:
             for i, (s, signal) in enumerate(found[:10]):
                 self._list(c, INTRADAY, "IN", s["symbol"], s["key"], signal, session.day, i < rules.INTRADAY_CANDIDATES,
-                           f"Listed only: outside the {rules.INTRADAY_CANDIDATES} most active")
+                           f"Listed only: outside the {rules.INTRADAY_CANDIDATES} most active",
+                           found=(session.day, signal.price))
             self.store.put("range", {"day": day, "checked": len(ticks), "note": None})
 
     def _enter_intraday(self, market: Market, session: Session) -> None:

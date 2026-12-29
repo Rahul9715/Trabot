@@ -19,6 +19,7 @@ from .config import (OPENAI_API_KEY, OPENAI_MODEL,
                      AI_WEB_SEARCH_ENABLED, INTELLIGENCE_MAX_AGE_MINUTES)
 from .audit import init_audit, record_event, list_events, verify_chain, audit_health
 from .schemas import Candidate, CandidateDecision, TradeUpdate
+from . import decisions
 from .scanner import api as scanner_api
 from .stocks import api as stocks_api
 from . import stop_loss
@@ -54,6 +55,7 @@ app = FastAPI(title="NSE AI Trading Platform", version="2.1.0", lifespan=_lifesp
 init_audit()
 app.include_router(stocks_api.router)
 app.include_router(scanner_api.router)
+app.include_router(decisions.router)
 upstox = UpstoxClient()
 oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 

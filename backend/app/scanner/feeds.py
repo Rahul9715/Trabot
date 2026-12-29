@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Iterable
+from urllib.parse import quote
 
 import httpx
 
@@ -140,6 +141,15 @@ class IndiaFeed:
 
     def bars(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:
         return self.api.histories(keys, start, end)
+
+    def minutes(self, key: str, day: date) -> list[tuple[float, float, float, float, float]]:
+        """A finished session's one-minute bars: (minutes after the open, open, high, low, close)."""
+        base, opened = f"{self.api.BASE}/historical-candle", INDIA.session(day).open
+        name = quote(key, safe="")
+        today = INDIA.local_date(self.api.clock()) == day
+        page = self._get(f"{base}/intraday/{name}/minutes/1" if today else f"{base}/{name}/minutes/1/{day}/{day}")
+        rows = sorted((datetime.fromisoformat(c[0]), *map(float, c[1:5])) for c in (page.get("data") or {}).get("candles", []))
+        return [((at - opened).total_seconds() / 60, *prices) for at, *prices in rows if INDIA.local_date(at) == day]
 
     def chain(self, key: str, expiry: date) -> tuple[float | None, list[dict]]:
         """(underlying price, rows for rules.debit_spread)"""

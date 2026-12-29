@@ -22,17 +22,17 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from ..audit import record_event
 from .costs import order_charges
-from . import selector, tryouts
+from . import chances, lessons, selector, tryouts
 from .data import DataError, Quote
 from .markets import MARKETS, CalendarError, Market, Session
 from .settings import DeskSettings
 from .sizing import size_position
 from .store import Store, utcnow
-from .strategies import STRATEGIES, find_entry, market_healthy, should_exit, trailing_stop
+from .strategies import STRATEGIES, Entry, find_entry, market_healthy, should_exit, sma, trailing_stop
 
 log = logging.getLogger("trabot.stocks")
 
@@ -50,6 +50,8 @@ ADJUSTED_RETRY = timedelta(minutes=5)   # after a failed look at one stock's own
 MIN_COVERAGE = 0.8                      # share of the watchlist that must have a complete bar
 WARM_BATCH = 60                         # stocks read per cycle, so stops are never left waiting
 CATCH_UP_SECONDS = 10                   # work on missed evenings in one cycle
+LOGGED = 20                             # a strategy's best signals each evening that count as potential trades
+SETTLE_DAYS = 28                        # before a potential trade teaches anything. Stops come early and gains late
 WARMUP = max(s.warmup for s in STRATEGIES.values())
 LIST_WAIT = timedelta(hours=2)          # how long the scanner may take before it counts as a problem
 
@@ -62,12 +64,15 @@ class Desk:
     book = "PAPER"  # live.py overrides this, and how orders are executed
     default_universe = "ALL"
     runs_tryouts = True
+    source = "STOCKS"
 
     def __init__(self, store: Store, data: dict, fx, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.data, self.fx, self.clock = store, data, fx, clock
         self.lock = threading.RLock()
         self.traded_elsewhere = lambda code: False  # live.py sets this, so a market is in one book at a time
         self.liquid = None  # api.py sets this: (market, day) -> every liquid stock, or None if not ready yet
+        with store._connection() as c:
+            c.executescript(chances.SCHEMA)
         self._next_scan: dict[str, datetime] = {}
         self._looked: dict[tuple, tuple] = {}
         self._next_fx = datetime.min.replace(tzinfo=timezone.utc)
@@ -405,7 +410,7 @@ class Desk:
         warm = getattr(self.data[code], "warm", None)
         if warm:
             held = [p["symbol"] for p in self.store.all("SELECT symbol FROM positions WHERE market=?", code)]
-            if warm([*held, *self._tried(code), *symbols], self._first_bar(done), done.day, WARM_BATCH):
+            if warm([*held, *self._tried(code), *self._followed(code), *symbols], self._first_bar(done), done.day, WARM_BATCH):
                 return None
         return symbols
 
@@ -425,6 +430,93 @@ class Desk:
     def _tried(self, code: str) -> list[str]:
         """Stocks the try-outs still need prices for."""
         return [s for name in STRATEGIES for s in self._tryout(code, name).symbols]
+
+    # ── potential trades: every one is logged, followed to its end and learned from ──
+    def _followed(self, code: str) -> list[str]:
+        """Stocks whose potential trades haven't ended."""
+        return [x["symbol"] for x in self.store.all("SELECT DISTINCT symbol FROM chances WHERE source=? AND market=? AND "
+                                                    "status IN ('WAITING','OPEN')", self.source, code)]
+
+    def lessons(self, code: str) -> dict[str, dict]:
+        """What Trabot has learned about a market. It starts with what past prices taught it."""
+        return self.store.get(f"lessons:{code}") or lessons.shipped().get(code, {}).get("lessons", {})
+
+    @staticmethod
+    def _rules(code: str, strategy: str) -> chances.Rules:
+        s = STRATEGIES[strategy]
+        return chances.Rules(lambda bars, stop, high, opened: (*trailing_stop(bars, s, stop, high), should_exit(bars, s, opened)),
+                             lambda side, price, qty: order_charges(code, side, price, qty))
+
+    def _follow(self, market: Market, done: Session, bars: dict) -> list[dict]:
+        """Every unfinished potential trade, moved on to this session. Worked out before the transaction."""
+        return [chances.follow(x, [b for b in bars.get(x["symbol"]) or [] if b.day <= done.day], done.day,
+                               self._rules(market.code, x["strategy"]))
+                for x in self.store.all("SELECT * FROM chances WHERE source=? AND market=? AND status IN ('WAITING','OPEN') "
+                                        "AND signal_day<?", self.source, market.code, done.day.isoformat())]
+
+    @staticmethod
+    def _traits(e: Entry, bars: list, breadth: float, place: int) -> dict:
+        return {"swing": round(e.atr / e.close, 4), "above": round(e.close / sma(bars, 200) - 1, 4),
+                "breadth": round(breadth, 4), "place": place}
+
+    def _screen(self, code: str, found: dict[str, list], bars: dict, breadth: float) -> tuple[dict, dict]:
+        """(signals left after the lessons in use, {(strategy, symbol): lesson} for the ones they skip)."""
+        state, kept, skipped = self.lessons(code), {}, {}
+        for n, signals in found.items():
+            if not any(state.get(f"{n}:{x}", {}).get("status") == "USED" for x in lessons.TRAITS):
+                kept[n] = signals
+                continue
+            kept[n] = []
+            for place, (s, e) in enumerate(signals, 1):
+                lesson = lessons.skipped_by(state, n, self._traits(e, bars[s], breadth, place))
+                if lesson:
+                    skipped[n, s] = lesson
+                else:
+                    kept[n].append((s, e))
+        return kept, skipped
+
+    def _log_chances(self, c, market: Market, cfg, day: str, nxt: Session, found: dict, bars: dict, breadth: float,
+                     reasons) -> None:
+        """Log each strategy's best signals with the reason for skipping them. reasons(strategy, symbol) -> (code, note).
+
+        A stock that shows up again while its last potential trade is still being followed isn't a new one,
+        unless it is planned for a real or paper order this time.
+        """
+        code, account, rate = market.code, self.account(market.code), self.fx_rate(market.code)
+        c.execute("DELETE FROM chances WHERE source=? AND market=? AND signal_day=?", (self.source, code, day))  # a repeat scan
+        going = {(x["strategy"], x["symbol"]) for x in self.store.all(
+            "SELECT strategy, symbol FROM chances WHERE source=? AND market=? AND status IN ('WAITING','OPEN')", self.source, code)}
+        for n, signals in found.items():
+            for place, (symbol, e) in enumerate(signals, 1):
+                reason, note = reasons(n, symbol)
+                again = (n, symbol) in going
+                if reason != "PLANNED" and (again or place > LOGGED):
+                    continue
+                stop = min(e.stop_distance, e.close * self.settings.max_stop_loss_pct / 100)
+                value = min(cfg.risk_per_trade / rate / stop * e.close, max(account["equity"], 0) / cfg.max_positions)
+                if value <= 0:
+                    value = cfg.capital / rate / cfg.max_positions
+                chances.add(c, source=self.source, market=code, symbol=symbol, strategy=n, signal_day=day,
+                            session_day=nxt.day.isoformat(), reason=reason, note=note, why=e.rationale, again=int(again),
+                            traits=_json({**self._traits(e, bars[symbol], breadth, place), "weak": breadth < 0.5}),
+                            value=value, stop_distance=stop, limit_price=e.limit, mark=e.close,
+                            ref=f"{code}:{symbol}:{day}:BUY" if reason == "PLANNED" else None)
+
+    def _learn(self, market: Market, today) -> None:
+        """Test the lessons on every potential trade so far. A change is written to the audit ledger first, or not made."""
+        code, old = market.code, self.lessons(market.code)
+        rows = self.store.all("SELECT strategy, signal_day, risked, traits FROM chances WHERE source=? AND market=? AND "
+                              "again=0 AND risked IS NOT NULL AND signal_day<=?", self.source, code,
+                              (today - timedelta(days=SETTLE_DAYS)).isoformat())
+        seen = [lessons.Seen(x["strategy"], date.fromisoformat(x["signal_day"]), x["risked"], t["weak"], t)
+                for x in rows if x["strategy"] in STRATEGIES for t in [json.loads(x["traits"])]]
+        new, changes = lessons.learn(old, seen, today)
+        if changes:
+            self._event("STOCKS_LESSONS_CHANGED", {"market": code, "changes": changes})
+        if new != old:
+            with self.store.tx():
+                self.store.put(f"lessons:{code}", new)
+                self.store.put(f"lesson_log:{code}", [*changes, *self.store.get(f"lesson_log:{code}", [])][:50])
 
     def _run_tryouts(self, market: Market, done: Session, bars: dict, signals: dict) -> None:
         """Move each try-out on to this session. They use every liquid stock, so they pause while you use your own list."""
@@ -465,10 +557,12 @@ class Desk:
             ready = [(s, then[s]) for s in symbols if s in then and then[s][-1].day == day]
             # Too far back, there aren't enough earlier bars left to work out the signals.
             known = sum(len(x) >= WARMUP for _, x in ready) >= MIN_COVERAGE * max(1, len(symbols))
-            healthy = known and market_healthy([x for _, x in ready])[0]
+            healthy, breadth = market_healthy([x for _, x in ready]) if known else (False, 0.0)
+            found = {n: self._signals(ready, n) if healthy else [] for n in tries}
+            kept = self._screen(code, found, then, breadth)[0]
             with self.store.tx():
                 for n, t in tries.items():
-                    t.step(day, then.get, self._signals(ready, n) if healthy else [] if known else None)
+                    t.step(day, then.get, kept[n] if known else None)
                     self.store.put(f"tryout:{code}:{n}", t.s)
         return False
 
@@ -512,7 +606,7 @@ class Desk:
     def _scan(self, market: Market, done: Session, symbols: list[str]) -> None:
         code, cfg = market.code, self.settings.market(market.code)
         held = {p["symbol"]: p for p in self.store.all("SELECT * FROM positions WHERE market=?", code)}
-        tried = self._tried(code) if cfg.universe == "ALL" and self.runs_tryouts else []
+        tried = [*(self._tried(code) if cfg.universe == "ALL" and self.runs_tryouts else []), *self._followed(code)]
         wanted = list(dict.fromkeys([*held, *symbols]))
         bars = self.data[code].daily_bars(list(dict.fromkeys([*wanted, *tried])), self._first_bar(done), done.day)
         ready = {s: bars[s] for s in wanted if bars.get(s) and bars[s][-1].day == done.day}
@@ -538,27 +632,55 @@ class Desk:
         trying = self.runs_tryouts and cfg.universe == "ALL"
         healthy, breadth = market_healthy([ready[s] for s in symbols if s in ready])
         # Worked out before the transaction, which would keep the halt button waiting.
-        signals: dict[str, list] = {n: [] for n in STRATEGIES}
-        for n in STRATEGIES if healthy and (trying or cfg.strategy == "AUTO") else [cfg.strategy] if healthy else []:
-            signals[n] = self._signals([(s, ready[s]) for s in symbols if s in ready], n)
+        logs = self.book == "PAPER" or self.enters(code)
+        listed = [(s, ready[s]) for s in symbols if s in ready]
+        found = {n: self._signals(listed, n) for n in (STRATEGIES if trying or cfg.strategy == "AUTO" else [cfg.strategy])}
+        kept, taught = self._screen(code, found, ready, breadth)
+        signals = {n: kept.get(n, []) if healthy else [] for n in STRATEGIES}
+        followed = self._follow(market, done, bars)
         with self.store.tx() as c:
             for sym, p in held.items():
                 if sym in ready:
                     self._update_position(c, market, p, ready[sym])
             self._record_benchmark(c, code, [ready[s] for s in symbols if s in ready])
+            for x in followed:
+                chances.save(c, x)
             if trying:
                 self._run_tryouts(market, done, bars, signals)
             names = self._choose(code, nxt.day.isoformat()[:7]) if cfg.strategy == "AUTO" else [cfg.strategy]
+            # In a weak market only a strategy that has learned to trade in one may, and only on paper.
+            able = names if healthy else [n for n in names if self.book == "PAPER"
+                                          and lessons.trades_when_weak(self.lessons(code), n)]
             # Best strategy first, so the next one is only used for places the best one leaves empty.
-            found = [(s, e) for n in names for s, e in signals[n] if s not in held]
-            outcome = self._propose(c, market, cfg, found, nxt) if names else {
-                "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}
+            wants = [(s, e) for n in able for s, e in kept.get(n, []) if s not in held]
+            outcome, decided = self._propose(c, market, cfg, wants, nxt) if names else ({
+                "proposed": 0, "note": "Automatic choice: staying in cash, because no strategy has a good enough record"}, {})
             plans = self._plans(market, cfg, {n: [x for x in v if x[0] not in held] for n, v in signals.items()},
                                 nxt.day.isoformat()[:7], names)
+            if logs:
+                why = {v["strategy"]: v["why"] for v in self.choice(code, nxt.day.isoformat()[:7])["verdicts"]}
+
+                def reason(n: str, symbol: str) -> tuple[str, str]:
+                    if (n, symbol) in decided:
+                        return decided[n, symbol]
+                    if not healthy and n not in able:
+                        return "WEAK", f"Only {breadth:.0%} of stocks were in an uptrend. New trades need at least half"
+                    if n not in names:
+                        return ("RECORD", why[n]) if cfg.strategy == "AUTO" else (
+                            "OTHER", f"You chose {STRATEGIES[cfg.strategy].label}, so other strategies are only watched")
+                    if (n, symbol) in taught:
+                        return "LESSON", f"Learned: {lessons.describe(taught[n, symbol])}"
+                    return "HELD", "Already holding this stock"
+                self._log_chances(c, market, cfg, done.day.isoformat(), nxt, found, ready, breadth, reason)
             c.execute("INSERT INTO scans VALUES (?,?,?,?)", (code, done.day.isoformat(), utcnow(), _json({
                 "checked": len(ready), "no_data": late[:20], "above_trend_pct": round(breadth * 100),
-                "healthy": healthy, "signals": len(found), "strategy": names[0] if names else None, "plans": plans,
+                "healthy": healthy, "signals": len(wants), "strategy": names[0] if names else None, "plans": plans,
                 **outcome})))
+        if trying:
+            try:
+                self._learn(market, done.day)
+            except Exception:  # what it learned can wait for the next evening
+                log.exception("Learning from potential trades failed for %s", code)
 
     def _record_benchmark(self, c, code: str, watchlist: list) -> None:
         """Save each session's average watchlist return, so score.py can compare the desk with holding."""
@@ -619,22 +741,33 @@ class Desk:
             out.append(plan)
         return out
 
-    def _propose(self, c, market: Market, cfg, found: list, nxt: Session) -> dict:
+    def _propose(self, c, market: Market, cfg, found: list, nxt: Session) -> tuple[dict, dict]:
+        """Propose the best trades. Also returns the reason for each signal: {(strategy, symbol): (code, note)}."""
+        def none(code: str, note: str) -> tuple[dict, dict]:
+            return {"proposed": 0, "note": note}, {(e.strategy, s): (code, note) for s, e in found}
+
         if not cfg.enabled or not self.enters(market.code):
-            return {"proposed": 0, "note": "Desk or market is off, so no trades were proposed"}
+            note = "Desk or market is off, so no trades were proposed"
+            return none("OFF", "This market is on real money, so paper trading is paused" if self.traded_elsewhere(market.code) else note)
         if self.clock() >= nxt.open + ENTRY_WINDOW:
-            return {"proposed": 0, "note": "Entry window had already passed"}
+            return none("OFF", "Entry window had already passed")
         staying = self.store.one("SELECT COUNT(*) n FROM positions WHERE market=? AND exit_reason IS NULL",
                                  market.code)["n"]
         if staying >= cfg.max_positions:
-            return {"proposed": 0, "note": "All position slots are in use"}
-        desk, account, proposed, refused = self.settings, self.account(market.code), 0, {}
+            return none("FULL", "All position slots are in use")
+        desk, account, proposed, refused, decided, planned = self.settings, self.account(market.code), 0, {}, {}, set()
         for symbol, e in found:
+            key = e.strategy, symbol
+            if symbol in planned:
+                decided[key] = "HELD", "Already planned with another strategy"
+                continue
             if proposed >= 2 * cfg.max_positions:
-                break
+                decided[key] = "FULL", "Better-ranked trades had already filled the plan for that session"
+                continue
             size = self._sized(market, cfg, e, account)
             if size.reason:
                 refused[symbol] = size.reason
+                decided[key] = "COST", size.reason
                 continue
             now = utcnow()
             proposed += c.execute(
@@ -648,7 +781,9 @@ class Desk:
                  round(e.limit, 2), "APPROVED" if desk.mode == "AUTO" else "PROPOSED", e.strategy,
                  e.signal_day.isoformat(), nxt.day.isoformat(), e.stop_distance, e.score, e.rationale,
                  now, now)).rowcount
-        return {"proposed": proposed, "refused": dict(list(refused.items())[:10])}
+            planned.add(symbol)
+            decided[key] = "PLANNED", ""
+        return {"proposed": proposed, "refused": dict(list(refused.items())[:10])}, decided
 
     # ── trading: fresh quotes -> marks, exits, entries, limits ──────────────
     def _trade(self, market: Market, session: Session) -> None:
