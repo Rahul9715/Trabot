@@ -78,6 +78,11 @@ Also written before running it.
 
 ## Results with six strategies
 
+> These tables were made with the stops used until 29 December 2026, which trailed by ATR. Stops now keep their starting
+> percentage, and trades have a target. With the new exits, both markets still stay in cash in every month from 2014 on.
+> The shipped record uses the new exits. The comparison is in [STOCKS_DESK.md](STOCKS_DESK.md#trailing-stops-and-targets-compared).
+> The learning session by session wasn't repeated.
+
 **None of the six earns a place, so both markets stay in cash.** Learning from past sessions and news did not change that.
 
 ### The automatic choice

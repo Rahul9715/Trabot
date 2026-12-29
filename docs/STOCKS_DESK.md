@@ -73,14 +73,15 @@ Average of the six strategies' try-outs after costs, on every stock that was liq
 |---|---|---|---|---|
 | Before: starts at 2.5 ATR, trails by 3.5 ATR | −62% | −28% | −75% | −99% |
 | Starts at 2.5 ATR and keeps that percentage | −119% | −49% | −104% | −133% |
-| Starts at 3.5 ATR and keeps that percentage, no target | −67% | −24% | −62% | −78% |
-| **The same with a target of 5 times the planned loss (now used)** | −72% | −29% | −63% | −76% |
-| The same with a target of 3 times | −73% | −32% | −68% | −81% |
+| Starts at 3.5 ATR and keeps that percentage, no target | −67% | −24% | −79% | −98% |
+| **The same with a target of 5 times the planned loss (now used)** | −72% | −29% | −79% | −97% |
+| The same with a target of 3 times | −73% | −32% | −81% | −98% |
 
 - Keeping the old starting stop made results much worse, because it sold rising stocks too early. So a trade now starts with the distance the old stop trailed at. It risks the same rupees, with fewer shares.
+- The version now used did about as well as before since 2022 in India and 2018 in the US, and somewhat worse in the earlier years.
 - A target did not help overall. It is there so that Upstox can hold one, and set far away so that it seldom cuts a gain short.
 - Every version loses money on average, so none of this is an edge. Trabot's automatic choice stays in cash with the new stops too.
-- Daily prices don't show whether a day's high came before its low. Assuming the worse order on falling days changed the averages by 1 point or less.
+- Daily prices don't show whether a day's high came before its low. Assuming the worse order on falling days changed the averages by 3 points or less.
 
 ## Design
 
