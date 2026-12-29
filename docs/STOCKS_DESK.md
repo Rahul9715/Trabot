@@ -20,6 +20,8 @@ USD/INR comes from [Frankfurter](https://frankfurter.dev/) and needs no key.
 | 5 to 60 minutes after the next open | Fills approved trades if the live price is at or below the limit |
 | All session, about every 15 seconds | Checks stops and loss limits against live prices |
 
+**Indian prices in the evening:** Upstox adds a day's candle early the next morning. Until then, Trabot uses the finished session's open, high, low, last price and volume from Upstox's quotes. The last price can differ slightly from the official close, and the official candle replaces it at the next evening's check. If a stock's previous close doesn't match its last candle, as after a bonus issue, its price for the day stays missing. If you hold that stock, the check waits for the official candle.
+
 In **approval** mode you approve each trade. In **automatic** mode the desk approves its own trades within your limits. If a scan can't get complete prices, it retries every 15 minutes. After 60 minutes, unfilled trades expire.
 
 **Strategies** (long only, daily bars):

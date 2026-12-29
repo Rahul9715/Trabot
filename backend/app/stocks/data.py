@@ -23,11 +23,14 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .backtest import clean
+from .markets import INDIA
 from .strategies import Bar
 
 
 UPSTOX_API = "api.upstox.com"
 MIN_GAP = 0.14                   # seconds between Upstox calls, below its limit of 500 a minute
+QUOTES_PER_CALL = 500
+ADJUSTED = 0.02                  # the previous close differs by this much from the last candle: a split or bonus
 BARS_RETRY = 14 * 60             # seconds before asking again for a stock whose latest bar was missing
 
 
@@ -49,6 +52,20 @@ def previous_close(q: dict) -> float | None:
     """From an Upstox quote, where net_change is the move since the previous close."""
     change = q.get("net_change")
     return None if change is None else (float(q["last_price"]) - float(change) or None)
+
+
+def _session_bar(q: dict, day: date) -> Bar | None:
+    """A finished session's daily bar from an Upstox quote, or None if the quote is from another day or incomplete."""
+    ohlc, traded = q.get("ohlc") or {}, q.get("last_trade_time")
+    index = (q.get("instrument_token") or "").startswith("NSE_INDEX|")  # an index has no trades of its own
+    stamp = ohlc.get("ts") if index else traded
+    if not stamp or INDIA.local_date(datetime.fromtimestamp(int(stamp) / 1000, timezone.utc)) != day:
+        return None
+    prices = [ohlc.get("open"), ohlc.get("high"), ohlc.get("low"), q.get("last_price")]
+    volume = q.get("volume") or ohlc.get("volume") or 0
+    if not all(prices) or not (volume or index):
+        return None
+    return Bar(day, *map(float, prices), float(volume))
 
 
 class StockData(Protocol):
@@ -120,9 +137,11 @@ class UpstoxIndia:
     BASE = "https://api.upstox.com/v3"
     INSTRUMENTS = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 
-    def __init__(self, token: str, transport: httpx.BaseTransport | None = None):
+    def __init__(self, token: str, transport: httpx.BaseTransport | None = None,
+                 clock=lambda: datetime.now(timezone.utc)):
         self.http = _Http(transport)
-        self.token = token
+        self.token, self.clock = token, clock
+        self._closed: tuple[date | None, dict[str, tuple]] = (None, {})  # day -> key -> (its bar, previous close)
         self._keys: dict[str, str] = {}
         self._ticks: dict[str, float] = {}
         self._keys_at = 0.0
@@ -151,7 +170,41 @@ class UpstoxIndia:
 
     def daily_bars(self, symbols, start, end):
         keys = self.keys()
-        return {s: self.history(keys[s], start, end) for s in symbols if s in keys}
+        return self.histories({s: keys[s] for s in symbols if s in keys}, start, end)
+
+    def histories(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:
+        """Daily bars by symbol. Asks for the day's quotes together, which saves a call for each stock."""
+        self._read_close([k for k in keys.values() if self._kept(k, start, end) is None], end)
+        return {s: self.history(k, start, end) for s, k in keys.items()}
+
+    def _read_close(self, keys: Iterable[str], day: date) -> None:
+        """Upstox adds a day's candle early the next morning. Until then, its quotes have the finished session's prices.
+
+        The close is the last traded price, which can differ slightly from the official one. The official candle
+        replaces it when the bars are read again for the next session.
+        """
+        if self._closed[0] != day:
+            self._closed = (day, {})
+        found = self._closed[1]
+        if not INDIA.is_session(day) or self.clock() < INDIA.session(day).close:
+            return
+        todo = [k for k in dict.fromkeys(keys) if not found.get(k)]
+        for i in range(0, len(todo), QUOTES_PER_CALL):
+            part = todo[i:i + QUOTES_PER_CALL]
+            page = self.http.get(f"{self.BASE}/market-quote/quotes", self._headers(), {"instrument_key": ",".join(part)}).json()
+            for q in (page.get("data") or {}).values():
+                if bar := _session_bar(q, day):
+                    found[q["instrument_token"]] = bar, previous_close(q)
+
+    def _add_close(self, key: str, bars: list[Bar], day: date) -> list[Bar]:
+        """The bars with the day's own added, if the last candle isn't there yet and the quote fits the ones before it."""
+        if not bars or bars[-1].day >= day:
+            return bars
+        got = self._closed[1].get(key)
+        # A split changes the previous close, but not yet the older candles. Wait for the official ones then.
+        if not got or not got[1] or abs(got[1] / bars[-1].close - 1) > ADJUSTED:
+            return bars
+        return clean([*bars, got[0]])
 
     def _kept(self, key: str, start: date, end: date) -> array | None:
         """Bars already fetched for this end day, by the stock desk or the scanner."""
@@ -167,6 +220,7 @@ class UpstoxIndia:
             r = self.http.get(f"{self.BASE}/historical-candle/{urlquote(key, safe='')}/days/1/{end}/{start}", self._headers())
             bars = clean([Bar(date.fromisoformat(c[0][:10]), *map(float, c[1:6]))
                           for c in (r.json().get("data") or {}).get("candles", [])])
+            bars = self._add_close(key, bars, end)
             # Plain numbers take about 14 MB for every liquid stock. Bar objects would take several times that.
             numbers = array("d", (n for b in bars for n in (b.day.toordinal(), *b[1:])))
             for old in [k for k, kept in list(self._bars.items()) if kept[1] < end]:
@@ -181,6 +235,7 @@ class UpstoxIndia:
         """Fetch up to `limit` stocks that daily_bars would still have to ask for. Returns how many are left."""
         keys = self.keys()
         todo = [keys[s] for s in symbols if s in keys and self._kept(keys[s], start, end) is None]
+        self._read_close(todo[:limit], end)
         for key in todo[:limit]:
             self.history(key, start, end)
         return max(0, len(todo) - limit)

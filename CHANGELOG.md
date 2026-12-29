@@ -20,6 +20,10 @@
 - Stock desk fixes, for paper and real positions: a bonus issue pauses the position instead of selling it, a suspended stock no longer stops the rest of the market, and a passed error clears its alert.
 - The emergency kill switch halts the scanner too. `/api/health` reports `scanner_age_seconds`.
 
+## Unreleased: India's evening check works at 4 PM
+- Upstox adds a day's candle early the next morning, so the 4 PM check of the Stocks and Scanner tabs waited all night. It now takes the finished session's prices from Upstox's quotes until the official candle arrives.
+- A stock stays without a price for that day if it didn't trade, or if its previous close doesn't match its last candle, as after a bonus issue.
+
 ## Unreleased: real orders for the stock desk
 - The Stocks tab has separate paper and real money switches for India and the US. Paper stays the default. Real trades have their own database, limits and halt (`docs/LIVE_TRADING.md`).
 - Orders are recorded before sending, sent once, looked up by tag if the answer is lost, and booked only from fills that Upstox reports.
