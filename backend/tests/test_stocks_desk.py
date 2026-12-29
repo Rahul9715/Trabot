@@ -1,6 +1,7 @@
 """Stock desk: calendars, costs, sizing, signals, order lifecycle, limits, recovery and failure handling."""
 import gzip
 import json
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
@@ -480,6 +481,76 @@ def test_upstox_adapter():
     assert [b.day for b in bars["INFY"]] == [date(2027, 1, 5)]  # the impossible bar is dropped
     q = u.quotes(["INFY"])["INFY"]
     assert (q.price, q.bid, q.ask) == (11.0, 10.99, 11.01) and q.at.year == 2027
+
+
+class EveningUpstox:
+    """Upstox after the close: the day's candle isn't in the history yet, but the quotes have its prices."""
+    KEYS = {s: f"NSE_EQ|INE{s}" for s in ("AAA", "BONUS", "HALTED", "ODD")}
+
+    def __init__(self):
+        self.candle, self.calls = False, []
+        self.now = at("2027-01-05T16:00:00+05:30")
+        self.api = UpstoxIndia("tok", httpx.MockTransport(self.answer), clock=lambda: self.now)
+        self.api._keys, self.api._keys_at = {**self.KEYS, "NIFTY": "NSE_INDEX|Nifty 50"}, time.monotonic()
+
+    def answer(self, r):
+        self.calls.append(r.url.path)
+        if "historical-candle" in r.url.path:
+            rows = [["2027-01-01T00:00:00+05:30", 100, 102, 99, 101, 900, 0], ["2027-01-04T00:00:00+05:30", 101, 103, 100, 102, 900, 0]]
+            return httpx.Response(200, json={"data": {"candles": rows + [["2027-01-05T00:00:00+05:30", 102, 106, 101, 104.5, 1100, 0]] * self.candle}})
+        ms = lambda text: str(int(at(text).timestamp() * 1000))  # noqa: E731
+        def quote(key, traded="2027-01-05T15:59:00+05:30", change=2.0, **more):
+            return {"instrument_token": key, "last_price": 104.0, "net_change": change, "volume": 1000, "last_trade_time": ms(traded),
+                    "ohlc": {"open": 102, "high": 106, "low": 101, "close": 104, "ts": ms("2027-01-05T09:15:00+05:30")}, **more}
+        k = self.KEYS
+        quotes = [quote(k["AAA"]), quote(k["BONUS"], change=53.0), quote(k["HALTED"], traded="2027-01-04T15:29:00+05:30"),
+                  quote(k["ODD"], last_price=120.0, change=18.0),  # above the day's high
+                  {**quote("NSE_INDEX|Nifty 50"), "last_trade_time": None, "volume": None}]
+        asked = r.url.params["instrument_key"].split(",")
+        return httpx.Response(200, json={"data": {str(i): q for i, q in enumerate(quotes) if q["instrument_token"] in asked}})
+
+    def bars(self, *symbols, end=date(2027, 1, 5)):
+        return self.api.daily_bars(symbols, date(2026, 12, 1), end)
+
+
+def test_the_evening_check_uses_the_finished_sessions_quotes_until_the_candle_arrives():
+    up = EveningUpstox()
+    got = up.bars(*up.KEYS, "NIFTY")
+    assert got["AAA"][-1] == Bar(date(2027, 1, 5), 102, 106, 101, 104, 1000) and len(got["AAA"]) == 3
+    assert got["NIFTY"][-1].day == date(2027, 1, 5)
+    # A stock that didn't trade, an unconfirmed bonus issue and an impossible price all stay missing.
+    assert all(got[s][-1].day == date(2027, 1, 4) for s in ("HALTED", "BONUS", "ODD"))
+    assert sum("quotes" in c for c in up.calls) == 1
+    up.calls.clear()
+    up.bars("AAA", "NIFTY")
+    assert not up.calls  # kept for the evening
+
+
+def test_the_official_candle_wins_and_replaces_the_quote_the_next_day():
+    up = EveningUpstox()
+    up.bars("AAA")
+    up.candle, up.now = True, at("2027-01-06T16:00:00+05:30")
+    assert up.bars("AAA", end=date(2027, 1, 6))["AAA"][-1] == Bar(date(2027, 1, 5), 102, 106, 101, 104.5, 1100)
+    early = EveningUpstox()
+    early.candle = True
+    assert early.bars("AAA")["AAA"][-1].close == 104.5
+
+
+def test_quotes_are_never_a_daily_bar_while_the_session_is_open():
+    up = EveningUpstox()
+    up.now = at("2027-01-05T15:29:00+05:30")
+    assert up.bars("AAA")["AAA"][-1].day == date(2027, 1, 4) and not any("quotes" in c for c in up.calls)
+
+
+def test_reading_ahead_asks_for_the_quotes_together_and_retries_a_missing_one(monkeypatch):
+    up = EveningUpstox()
+    assert up.api.warm(["AAA", "BONUS", "HALTED"], date(2026, 12, 1), date(2027, 1, 5), 2) == 1
+    assert up.api.warm(["AAA", "BONUS", "HALTED"], date(2026, 12, 1), date(2027, 1, 5), 2) == 0
+    assert sum("quotes" in c for c in up.calls) == 2 and sum("historical" in c for c in up.calls) == 3
+    up.calls.clear()
+    monkeypatch.setattr("app.stocks.data.BARS_RETRY", 0)
+    up.bars("AAA", "HALTED")
+    assert sum("quotes" in c for c in up.calls) == 1 and sum("historical" in c for c in up.calls) == 1
 
 
 def test_alpaca_adapter_pages_and_ignores_a_bad_book():

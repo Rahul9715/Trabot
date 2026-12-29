@@ -139,7 +139,7 @@ class IndiaFeed:
         return out
 
     def bars(self, keys: dict[str, str], start: date, end: date) -> dict[str, list[Bar]]:
-        return {symbol: self.api.history(key, start, end) for symbol, key in keys.items()}
+        return self.api.histories(keys, start, end)
 
     def chain(self, key: str, expiry: date) -> tuple[float | None, list[dict]]:
         """(underlying price, rows for rules.debit_spread)"""
