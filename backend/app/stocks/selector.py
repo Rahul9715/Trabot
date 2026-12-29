@@ -3,7 +3,8 @@
 The rule was fixed before it was tested, and is deliberately strict. On past prices, picking whatever
 did well recently was no better than not picking (docs/STRATEGY_SELECTION.md), so cash is the default
 and a strategy has to earn its place. It only ever decides which entry signals are used. It can't
-switch a market to real money, change a limit or touch an open position.
+switch a market to real money or change a limit. It doesn't touch open positions either, except that the
+Nifty 50 fund (fund.py) is sold when it is no longer chosen.
 """
 from __future__ import annotations
 
@@ -87,7 +88,7 @@ def judge(market: str, strategy: str, record: Mapping[str, Month], month: str, n
     lead = [m.result - cash for m in rows]
     spread = statistics.stdev(lead)
     t = statistics.mean(lead) / spread * math.sqrt(len(rows)) if spread else 0.0
-    result = f"{label}: {total:+.0%} after costs over {len(rows)} months, against {cash * len(rows):+.0%} for cash"
+    result = f"{label}: {total:+.0%}{"" if STRATEGIES[strategy].fund else " after costs"} over {len(rows)} months, against {cash * len(rows):+.0%} for cash"
     if trades < MIN_TRADES:
         return Verdict(**known, good=False, t=t, why=f"{result}, but from only {trades} trades")
     if t >= needed:

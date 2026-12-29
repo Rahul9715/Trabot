@@ -25,7 +25,7 @@ class MarketSettings(BaseModel):
     daily_loss_limit: float = Field(gt=0)
     max_positions: int = Field(ge=1, le=10)
     max_entries_per_day: int = Field(ge=1, le=10)
-    strategy: Literal["AUTO", "MOMENTUM", "BREAKOUT", "STEADY", "PULLBACK", "SQUEEZE", "SURGE"] = "AUTO"  # AUTO: see selector.py
+    strategy: Literal["AUTO", "MOMENTUM", "BREAKOUT", "STEADY", "PULLBACK", "SQUEEZE", "SURGE", "NIFTY50"] = "AUTO"  # AUTO: see selector.py
     universe: Literal["ALL", "LIST"] | None = None  # None: the book's default (see Desk.settings)
     symbols: list[str] = Field(min_length=1, max_length=100)
 
@@ -60,6 +60,12 @@ class DeskSettings(BaseModel):
     US: MarketSettings = Field(default_factory=lambda: MarketSettings(
         capital=25000, risk_per_trade=1000, daily_loss_limit=1500, max_positions=1,
         max_entries_per_day=1, symbols=US_LIST))
+
+    @model_validator(mode="after")
+    def _fund(self):
+        if self.US.strategy == "NIFTY50":
+            raise ValueError("The Nifty 50 fund is only for the Indian market")
+        return self
 
     def market(self, code: str) -> MarketSettings:
         return getattr(self, code)

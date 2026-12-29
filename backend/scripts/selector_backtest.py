@@ -25,13 +25,13 @@ from multiprocessing import Pool
 from pathlib import Path
 
 from app.scanner.engine import LIQUID
-from app.stocks import selector, tryouts
+from app.stocks import fund, selector, tryouts
 from app.stocks.backtest import clean
 from app.stocks.costs import order_charges
 from app.stocks.markets import MARKETS
 from app.stocks.selector import MONTHS, Month
 from app.stocks.sizing import size_position
-from app.stocks.strategies import STRATEGIES, Bar, Entry, find_entry, should_exit, trailing_stop
+from app.stocks.strategies import STOCK_STRATEGIES as STRATEGIES, Bar, Entry, find_entry, should_exit, trailing_stop
 from scripts.scanner_backtest import STARTS, is_fund
 
 DESK = {"IN": (25_000.0, 500.0, 2), "US": (263.0, 10.5, 1)}  # the desk's default capital, risk and positions
@@ -233,10 +233,20 @@ def main() -> None:
         print(f"random choice, {'before' if k == 0 else 'after'} {STARTS[a.market]}: median {statistics.median(x):+.0%}, "
               f"middle 80% {x[len(x) // 10]:+.0%} to {x[-len(x) // 10 - 1]:+.0%}")
     if a.fund:
-        show("fund", [(b.day, b.close) for b in read(a.fund)], [], spans)
+        bars = read(a.fund)
+        show("fund", [(b.day, b.close) for b in bars], [], spans)
+        if a.market == "IN":
+            rec = {m: Month(*x) for m, x in fund.record(bars).items()}
+            needed, known = selector.lead_needed(len(STRATEGIES) + 1), sorted(rec)[MONTHS:]
+            good = [m for m in known if selector.judge("IN", fund.NAME, rec, m, needed).good]
+            print(f"the Nifty 50 fund would have qualified in {len(good)} of {len(known)} months: {', '.join(good)}")
     if a.write:
         path = Path(selector.__file__).with_name("tryout_record.json")
         saved = json.loads(path.read_text()) if path.exists() else {}
+        if a.market == "IN":
+            if not a.fund:
+                ap.error("the Indian record needs the NIFTYBEES file, as the Nifty 50 fund is one of the choices")
+            records[fund.NAME] = fund.record([b for b in read(a.fund) if b.day <= past.days[-1]])
         saved[a.market] = {"through": past.days[-1].isoformat(), "strategies": {
             name: {m: [round(x, 5) for x in r] for m, r in rec.items() if m >= months[-61]} for name, rec in records.items()}}
         text = json.dumps(saved, separators=(",", ":"))

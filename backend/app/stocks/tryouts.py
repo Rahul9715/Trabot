@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Mapping, Sequence
 
+from . import fund
 from .costs import order_charges
 from .markets import MARKETS, Market
 from .selector import Month
@@ -119,6 +120,8 @@ def record(market: str, shipped: Mapping, strategy: str, state: dict | None) -> 
         x = own.get(month, {"days": 0})
         mine = Month(*(x.get(k, 0) for k in ("return", "trades", "wins", "won", "lost")))
         out[month] = Month(*map(sum, zip(out.get(month, Month(0.0)), mine)))  # the shipped record's last month is in both
+        if strategy == fund.NAME:
+            out[month] = Month(*fund.month_row(out[month].result))
         if sessions_after(MARKETS[market], month, through) - x["days"] > MISSED_DAYS:
             del out[month]
     return out

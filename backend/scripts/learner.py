@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Sequence
 
-from app.stocks.strategies import STRATEGIES, Bar, atr, rsi2, sma
+from app.stocks.strategies import STOCK_STRATEGIES as STRATEGIES, Bar, atr, rsi2, sma
 
 NEWS = ("tone_WORLD", "tone_{m}", "business_tone_WORLD", "business_tone_{m}", "conflict_WORLD", "conflict_{m}",
         "business", "oil", "rates", "tariffs", "fear")

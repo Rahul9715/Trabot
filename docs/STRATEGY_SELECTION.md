@@ -1,6 +1,6 @@
 # Automatic strategy choice
 
-The Stocks tab weighs six strategies for each market and trades the best one, or stays in **cash**, which means no new
+The Stocks tab weighs six strategies for each market, and in India also a plain Nifty 50 fund. It trades the best one, or stays in **cash**, which means no new
 trades. This is the default on paper. The strategies are described in [STOCKS_DESK.md](STOCKS_DESK.md). The code is `backend/app/stocks/selector.py` and `tryouts.py`.
 
 **It does not find an edge, because none of the strategies has shown one.** What it does is keep the money out of
@@ -16,7 +16,8 @@ strategies that haven't earned a place. Going by the record up to December 2026,
    six weeks back. A month with more than 4 sessions it couldn't follow is left out.
 3. **Choice.** On the last evening of a month, a strategy qualifies for the next month if, over the 36 months before:
    - at least 33 of those months are on record, with at least 20 closed trades, and
-   - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least 1.59 standard errors.
+   - it beat cash (6% a year in India, 3% in the US) by a clear margin: a lead of at least 1.59 standard errors
+     in the US and 1.66 in India, where there is one more option.
 
    Those that qualify are ranked by chance of closing in profit and by risk (largest fall of the try-out). If none
    does, the desk stays in cash.
@@ -29,12 +30,45 @@ The choice and its reasons are written to the audit ledger and shown on the Stoc
 
 ### What it can't do
 - It can't switch a market between paper and real money, change a limit, or place an order.
-- It doesn't close positions. A position keeps the exit rules of the strategy that opened it.
+- It doesn't close positions. A position keeps the exit rules of the strategy that opened it. The one exception is the
+  Nifty 50 fund, which is sold when it is no longer chosen.
 - Real money has its own strategy setting. The first time you switch a market to real money, it copies the paper
   setting, so it starts on Automatic if paper is on Automatic. Changing it later needs an authenticator code.
 - It doesn't cover the Scanner, where every style already runs side by side in its own paper account.
 - The try-outs need "All liquid stocks" and the Scanner. With your own list they pause, the record goes out of date,
   and the choice becomes cash.
+
+## The Nifty 50 fund as a seventh option
+
+India only. NIFTYBEES owns the whole Nifty 50. When it is chosen, the paper desk buys it and holds it until it is no
+longer chosen.
+
+**It would not be chosen now.** Over the 36 months to December 2026 it made about +22%, against +18% for a deposit. That
+lead is 0.15 standard errors, and 1.66 are needed. So India still starts in cash.
+
+- **Same rule as the strategies.** It was not changed after seeing the results. 36 months, at least 33 on record, and a clear lead over cash. Each
+  month counts as one trade, because holding a fund has no separate trades. With seven options the lead needed goes up
+  from 1.59 to 1.66, also for the six strategies.
+- **On past prices,** it would have qualified in 9 of 167 months: January 2015, April to October 2023, and July 2025.
+
+| Choosing only between the fund and cash (6% a year) | Feb 2013 to Dec 2026 | Largest fall |
+|---|---|---|
+| **The rule** | +154% | 3% |
+| Always the fund | +373% | 29% |
+| Always cash | +130% | 0% |
+
+- **A looser rule** that takes any lead over cash was also run: +248%, with a fall of 29%. It would hold the fund almost
+  always, so it isn't really a choice. It isn't used.
+- **The rule is cautious, and that has a price.** The fund was the better choice over the whole period, but with one fall
+  of 29%. Over 36 months, a rising index is hard to tell from luck. Holding it for the long term is a decision about
+  how much of a fall you accept, and this rule doesn't make that decision for you.
+- **It holds in weak markets** too, unlike the stock strategies. Its stop is 20% below its highest close. After it is
+  sold, it isn't bought again in the same month.
+- **The amount is small.** Your limits also apply to the fund: with ₹500 of risk per trade and a 20% stop, it buys about
+  ₹2,300 worth. Charges for buying and selling that are about ₹78, or 3.4%, because Upstox charges a fixed amount per order.
+- **Paper only.** Real money can't choose it or buy it.
+- Dividends aren't counted separately, and the fund's own fee is already in its price. The record and
+  the table leave out the charges above, which flatters the fund a little. Falls are measured at month ends.
 
 ## The six-strategy rule, fixed before testing
 

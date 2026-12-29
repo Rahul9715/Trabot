@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Mapping, NamedTuple
 
-from .strategies import STRATEGIES
+from .strategies import STOCK_STRATEGIES, STRATEGIES
 
 ENOUGH = 30             # trades with the trait, and without it
 WEEKS = 12              # different weeks the trades were found in. Trades of one week move together
@@ -32,7 +32,7 @@ TRAITS = {              # name -> (what it says, test on a trade's traits)
     "LOWER": ("signals outside the strategy's five best that evening", lambda t: t["place"] > 5),
 }
 RECORD = Path(__file__).with_name("lessons_record.json")
-KEYS = [f"{s}:{x}" for s in STRATEGIES for x in (*TRAITS, WEAK)]
+KEYS = [f"{s}:{x}" for s in STOCK_STRATEGIES for x in (*TRAITS, WEAK)]
 
 
 class Seen(NamedTuple):

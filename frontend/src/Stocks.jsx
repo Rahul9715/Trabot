@@ -125,38 +125,38 @@ function MarketCard({m,fx,badge}){
     <div className="kv"><span>P&amp;L since last close</span><b className={tone(m.day_pnl)}>{signed(m.day_pnl,c)}</b></div>
     <div className="kv"><span>Cash ready to use</span><b>{money(a.settled_cash,c)}</b></div>
     {c==='USD'&&<p className="muted small">{fx?`$1 = ₹${fx.rate.toFixed(2)} (${fx.source}, ${fx.day})`:'Waiting for a USD/INR rate before adding dollars.'}</p>}
-    <p className="muted small">{s?`Last check ${s.day}: ${s.checked} stocks, ${s.above_trend_pct}% in an uptrend, ${s.signals} signals. ${!s.healthy?'Fewer than half are in an uptrend, so no new trades.':s.note||''}`:'No scan yet.'}</p>
+    <p className="muted small">{s?`Last check ${s.day}: ${s.checked} stocks, ${s.above_trend_pct}% in an uptrend, ${s.signals} signals. ${!s.healthy?`Fewer than half are in an uptrend, so ${s.plans?.some(p=>p.strategy==='NIFTY50'&&p.used)?'only the Nifty 50 fund can be bought':'no new trades'}.`:s.note||''}`:'No scan yet.'}</p>
     {m.choice&&<StrategyChoice c={m.choice}/>}
     {s?.plans&&<Plans plans={s.plans} c={c} healthy={s.healthy}/>}
     {s&&Object.keys(s.refused||{}).length>0&&<details className="sources"><summary>Skipped signals</summary><ul className="small">{Object.entries(s.refused).map(([k,v])=><li key={k}>{k}: {v}</li>)}</ul></details>}
   </section>;
 }
 
-const NICK={MOMENTUM:'Momentum',BREAKOUT:'Breakout',STEADY:'Steady climbers',PULLBACK:'Dip in an uptrend',SQUEEZE:'Quiet base breakout',SURGE:'Big move on volume'};
+const NICK={MOMENTUM:'Momentum',BREAKOUT:'Breakout',STEADY:'Steady climbers',PULLBACK:'Dip in an uptrend',SQUEEZE:'Quiet base breakout',SURGE:'Big move on volume',NIFTY50:'Nifty 50 fund'};
 const pct=x=>x==null?'–':`${x>0?'+':''}${(x*100).toFixed(1)}%`;
 const MONTH=m=>new Date(m+'-15').toLocaleString([],{month:'long',year:'numeric'});
 function StrategyChoice({c}){
   return <div className="strategy-choice">
     <div className="kv"><span>Automatic choice for {MONTH(c.month)}</span><b>{c.order?.length?c.order.map(x=>NICK[x]||x).join(', then '):'Cash, no new trades'}</b></div>
     <details className="sources"><summary>Why, and how each strategy is doing</summary>
-      <ul className="small">{c.verdicts.map(v=><li key={v.strategy}>{v.why}. {c.tryouts[v.strategy]?.day?`Its try-out holds ${c.tryouts[v.strategy].open} stocks as of ${c.tryouts[v.strategy].day}.`:'Its live try-out starts with the next evening check.'}</li>)}</ul>
-      <p className="muted small">Try-outs are pretend accounts that follow each strategy every day, whether or not it is chosen. The choice is made once a month, needs a clear lead over cash, and never affects open positions or the paper and real-money switch.</p>
+      <ul className="small">{c.verdicts.map(v=><li key={v.strategy}>{v.why}. {v.strategy==='NIFTY50'?'Counted as if the fund were always held.':c.tryouts[v.strategy]?.day?`Its try-out holds ${c.tryouts[v.strategy].open} stocks as of ${c.tryouts[v.strategy].day}.`:'Its live try-out starts with the next evening check.'}</li>)}</ul>
+      <p className="muted small">Try-outs are pretend accounts that follow each strategy every day, whether or not it is chosen. The choice is made once a month, needs a clear lead over cash, and never touches the paper and real-money switch. Open positions stay, except that the Nifty 50 fund is sold when it is no longer chosen.</p>
     </details>
   </div>;
 }
 
 function Plans({plans,c,healthy}){
   return <details className="sources" open><summary>Trade plans for the next session</summary>
-    {!healthy&&<p className="small">Fewer than half of the stocks are in an uptrend, so no strategy has a plan.</p>}
-    <div className="table-wrap"><table className="small"><thead><tr><th>Strategy</th><th>Best stock</th><th>Past trades closed in profit</th><th>Usual win / loss</th><th>Planned loss</th><th>Average result</th></tr></thead>
+    {!healthy&&<p className="small">Fewer than half of the stocks are in an uptrend, so no stock strategy has a plan.</p>}
+    <div className="table-wrap"><table className="small"><thead><tr><th>Strategy</th><th>Best trade</th><th>Past trades closed in profit</th><th>Usual win / loss</th><th>Planned loss</th><th>Average result</th></tr></thead>
       <tbody>{plans.map(p=><tr key={p.strategy}>
         <td><b>{NICK[p.strategy]||p.strategy}</b><div className={'small '+(p.used?'green':'muted')}>{p.used?'May trade':'Only watching'}</div></td>
         <td title={p.why}>{p.symbol?<>{p.symbol}<div className="muted small">up to {money(p.buy_below,c)}, stop {money(p.stop,c)}</div></>:<span className="muted">No trade</span>}</td>
-        <td>{p.chance==null?'–':`${Math.round(p.chance*100)}%`}<div className="muted small">of {p.trades}</div></td>
+        <td>{p.chance==null?'–':`${Math.round(p.chance*100)}%`}<div className="muted small">of {p.trades}{p.strategy==='NIFTY50'?' months':''}</div></td>
         <td>{pct(p.average_win)} / {pct(p.average_loss)}</td>
         <td>{p.symbol?money(p.risk,c):'–'}</td>
         <td className={p.expected==null?'':tone(p.expected)}>{p.expected==null?'–':signed(p.expected,c)}</td></tr>)}</tbody></table></div>
-    <p className="muted small">Every strategy picks its best stock each evening. Percentages come from its own past trades over the last 36 months, after costs. "Average result" is what a trade of this size would have made on average, so a strategy that wins often can still show a loss. "Planned loss" is the loss if the stop is hit, costs included. A price gap can make it larger.</p>
+    <p className="muted small">Every strategy picks its best trade each evening. Percentages come from its own past trades over the last 36 months, after costs. "Average result" is what a trade of this size would have made on average, so a strategy that wins often can still show a loss. The Nifty 50 fund has no separate trades, so each month of holding it counts as one. "Planned loss" is the loss if the stop is hit, costs included. A price gap can make it larger.</p>
   </details>;
 }
 
@@ -260,7 +260,7 @@ function SettingsForm({d,codes,save:send,busy}){
       <label className="toggle-row"><input type="checkbox" checked={f[c].enabled} onChange={e=>set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
       {FIELDS.map(([k,label,step])=><React.Fragment key={k}>{field(label,f[c][k],v=>set(c,k,v),step)}</React.Fragment>)}
       <div className="config-field"><label>Strategy<select className="mode-select" value={f[c].strategy} onChange={e=>set(c,'strategy',e.target.value)}>
-        {Object.entries(d.strategies).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
+        {Object.entries(d.strategies).filter(([k])=>k!=='NIFTY50'||(c==='IN'&&d.mode!=='LIVE')).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
       <div className="config-field"><label>Stocks to check<select className="mode-select" value={f[c].universe} onChange={e=>set(c,'universe',e.target.value)}>
         <option value="ALL">{c==='IN'?'All liquid NSE stocks (about 1,000)':'The 1,000 most traded US stocks'}</option><option value="LIST">Only my own list</option></select></label></div>
       {f[c].universe==='LIST'&&<div className="config-field"><label>My list<textarea rows="4" value={Array.isArray(f[c].symbols)?f[c].symbols.join(' '):f[c].symbols} onChange={e=>set(c,'symbols',e.target.value)}/></label></div>}
