@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased: monthly picks keep a fixed stop
+- The stop of the Scanner's monthly picks (paper only) stays 20% below the purchase price again, because a trailing stop did worse on past prices: −4% instead of +26% from Nov 2022 to Dec 2026, both with the target. Every other stop still trails.
+
 ## Unreleased: late holidays, options closed before expiry, listed splits, and learning from Scanner trades
 - **Holidays:** Trabot reads NSE's holiday list from Upstox four times a day, so a holiday announced during the year, such as an election day, stops trading in both tabs. The list can only add closed days. If it can't be read, the published calendar applies.
 - **Fresh prices:** an option spread opens only when both options traded in the last two minutes. Before, the index quote was the only check, and an index looks live even when the market is shut. US Scanner trades also wait when the USD/INR rate is more than five days old.

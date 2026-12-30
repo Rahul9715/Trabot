@@ -76,6 +76,12 @@ class ScannerError(ValueError):
     """The request can't be carried out in the current state."""
 
 
+def follow_stop(style: str, stop: float, best: float, price: float, side: int = 1) -> tuple[float, float]:
+    """raise_stop, except for monthly picks: their stop stays put, because trailing it lost money on past prices."""
+    raised, best = raise_stop(stop, best, price, side)
+    return (stop if style == MONTHLY else raised), best
+
+
 class Scanner:
     def __init__(self, store: Store, feeds: dict, usd_inr=lambda: None, clock=lambda: datetime.now(timezone.utc)):
         self.store, self.feeds, self.usd_inr, self.clock = store, feeds, usd_inr, clock
@@ -432,7 +438,7 @@ class Scanner:
     # ── what each setup would have made, traded or not ──────────────────────
     def _rules(self, style: str, rule: str) -> chances.Rules:
         def after_close(bars, stop, high, opened):
-            stop, high = raise_stop(stop, high, bars[-1].high)
+            stop, high = follow_stop(style, stop, high, bars[-1].high)
             held = sum(b.day >= opened for b in bars[-30:])
             if style == MONTHLY:
                 return stop, high, "Next monthly review" if held >= rules.MOMENTUM_REVIEW else None
@@ -480,7 +486,7 @@ class Scanner:
                 continue  # the next live quote pauses it
             # Live prices already move the stop. The bar adds what was missed, except from before the purchase.
             missed = last if bars[-1].day.isoformat() <= t["opened_day"] else bars[-1].high if t["direction"] > 0 else bars[-1].low
-            stop, high = raise_stop(t["stop"], t["high"], missed, t["direction"])
+            stop, high = follow_stop(t["style"], t["stop"], t["high"], missed, t["direction"])
             held = sum(b.day.isoformat() >= t["opened_day"] for b in bars[-30:])
             leave = None if t["style"] == MONTHLY else rules.short_term_exit(t["rule"], bars, held)
             c.execute("UPDATE paper_trades SET stop=?, high=?, last_close=?, exit_reason=COALESCE(exit_reason,?) WHERE id=?",
@@ -788,7 +794,7 @@ class Scanner:
     def _mark(self, market: Market, session: Session, t: dict, price: float, tick: Tick, legs: list[dict] | None) -> None:
         side, minute = t["direction"], self._minute(session)
         reason = t["exit_reason"]
-        t["stop"], t["high"] = raise_stop(t["stop"], t["high"], price, side)
+        t["stop"], t["high"] = follow_stop(t["style"], t["stop"], t["high"], price, side)
         if not reason and side * (price - t["stop"]) <= 0:
             reason = f"Stop hit at {t['stop']:.2f}"
         elif not reason and t["target"] and side * (price - t["target"]) >= 0:

@@ -238,7 +238,6 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                     sell(s, max(b.open, held[s]["target"]), day)
                 elif b:
                     held[s]["mark"] = b.close
-                    held[s]["stop"], held[s]["high"] = raise_stop(held[s]["stop"], held[s]["high"], b.high)
             if j == i + 2 or (j == i + 1 and len(held) < slots and not trades):  # sale money is free a day later
                 equity = cash + sum(p["qty"] * p["mark"] for p in held.values())
                 for s in ranked[:rules.MOMENTUM_KEEP]:
@@ -251,7 +250,7 @@ def momentum_run(capital: float, slots: int, fund: list[Bar], ends: list[int], r
                             fee = costs.charges("MONTHLY", "BUY", price, qty)
                             cash -= price * qty + fee
                             held[s] = {"qty": qty, "entry": price, "fee": fee, "stop": price * (1 - rules.MOMENTUM_STOP),
-                                       "target": price * (1 + rules.STOCK_TARGET_R * rules.MOMENTUM_STOP), "high": price, "mark": b.close}
+                                       "target": price * (1 + rules.STOCK_TARGET_R * rules.MOMENTUM_STOP), "mark": b.close}
             curve.append((day, cash + sum(p["qty"] * p["mark"] for p in held.values())))
     return curve, trades
 
