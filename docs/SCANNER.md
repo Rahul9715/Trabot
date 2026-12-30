@@ -13,7 +13,7 @@ broker client, and the real-money switches in the Stocks tab don't affect it.
 | Held for days, US | The 1,000 most traded US stocks that Upstox offers | The same two rules | List only |
 | Reviewed monthly, India | The 200 most traded NSE stocks | Twelve-month momentum. Holds the best 5, and keeps a stock while it ranks in the top 20. | Allowed |
 | Option spreads, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Nifty only. The rest are listed, because the rule was only tested on Nifty |
-| Options bought for the day, India | Nifty | One option when Nifty breaks through the strike with the most open contracts. Sold by 15:10 | List only until you allow it or use the ₹30,000 setup |
+| Options bought for the day, India | Nifty | One option when Nifty breaks through the strike with the most open contracts. Sold by 15:10 | Allowed |
 
 Paper trading as a whole starts switched off. Turn it on in the tab.
 

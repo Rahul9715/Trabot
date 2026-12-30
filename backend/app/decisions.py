@@ -84,13 +84,19 @@ def _setups(scanner, style: str, since: str) -> list[dict]:
     """The scanner's setups. A stock that is listed again while it is still being followed counts once."""
     rows = scanner.store.all(
         "SELECT s.id, s.symbol, s.rule, s.session_day, s.direction, s.why, s.note, s.status setup_status, c.status, c.share, "
-        "c.net, c.risked, c.leave, c.closed, c.opened, CASE WHEN p.closed_at IS NULL THEN NULL ELSE p.pnl/p.fx/(p.entry*p.qty) END actual "
+        "c.net, c.risked, c.leave, c.closed, c.opened, g.id followed, g.closed_at ended, g.closed_day, g.exit_reason, g.pnl shadow, "
+        "g.entry*g.qty paid, g.max_loss, p.exit_reason own_reason, p.closed_day own_day, p.pnl/p.max_loss own_risked, CASE WHEN p.closed_at IS NULL THEN NULL ELSE p.pnl/p.fx/(p.entry*p.qty) END actual "
         "FROM setups s LEFT JOIN chances c ON c.ref=s.id LEFT JOIN paper_trades p ON p.setup_id=s.id "
-        "WHERE s.style=? AND s.session_day>=?", style, since)
+        "LEFT JOIN shadow_trades g ON g.setup_id=s.id WHERE s.style=? AND s.session_day>=?", style, since)
     out = []
     for r in rows:
         if style not in (OPTIONS, OPTION_DAY, INTRADAY) and r["status"] is None and r["setup_status"] != "TRADED":
             continue
+        if r["followed"] and r["setup_status"] != "TRADED":  # an option followed on live prices, as if it had been bought
+            r.update(status="DONE" if r["ended"] else "OPEN", share=r["shadow"] / r["paid"], risked=r["shadow"] / r["max_loss"],
+                     leave=r["exit_reason"], closed=r["closed_day"])
+        if style in (OPTIONS, OPTION_DAY) and r["actual"] is not None:  # its own result, to compare the skipped ones with
+            r.update(status="DONE", share=r["actual"], risked=r["own_risked"], leave=r["own_reason"], closed=r["own_day"])
         r["reason"] = {"TRADED": TAKEN, "WAITING": PENDING, "LISTED": "LISTED"}.get(r["setup_status"]) or _code(r["note"])
         out.append(r)
     return out
@@ -185,6 +191,6 @@ def decisions(source: str = "STOCKS_IN", days: int = 30):
                            [c for c in store.get("lesson_log", []) if mine(c["lesson"])],
                            [k for k in lessons.SCANNER_KEYS if mine(k)], TRAINED["through"] if source == OPTION_DAY else None, LABELS[source])
     return {"sources": [{"id": k, "label": v} for k, v in names.items()], "source": source, "market": market,
-            "days": _by_day(rows), "reasons": _by_reason(rows), "followed": source not in (OPTIONS, OPTION_DAY), "total": len(rows),
+            "days": _by_day(rows), "reasons": _by_reason(rows), "total": len(rows),
             "rows": [{**{k: r[k] for k in FIELDS}, "reason_label": REASONS[r["reason"]]} for r in rows[:150]],
             "lessons": learned}
