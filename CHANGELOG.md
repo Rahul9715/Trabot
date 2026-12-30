@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased: the dashboard shows when it is out of date
+- After an update, the browser could keep showing the old dashboard, with buttons that no longer worked and "Backend not reachable". The server now tells browsers to check for a newer page each time.
+- A page left open through an update shows a message with a button that loads the new version.
+
 ## Unreleased: monthly picks keep a fixed stop
 - The stop of the Scanner's monthly picks (paper only) stays 20% below the purchase price again, because a trailing stop did worse on past prices: −4% instead of +26% from Nov 2022 to Dec 2026, both with the target. Every other stop still trails.
 
