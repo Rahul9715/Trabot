@@ -18,10 +18,21 @@ const TABS=[
   {id:'audit',label:'Audit Ledger'},
 ];
 
+// Each build has its own script name, so a page left open through an update can tell that it is old.
+const SCRIPT=document.querySelector('script[type="module"][src]')?.getAttribute('src');
+async function isOutdated(){
+  try{
+    const page=await fetch('/',{cache:'no-store'});
+    const html=page.ok?await page.text():'';
+    return !!SCRIPT&&html.includes('id="root"')&&!html.includes(SCRIPT);
+  }catch{return false}
+}
+
 export default function App(){
   const [tab,setTab]=useState('dashboard');
   const [status,setStatus]=useState({});
   const [offline,setOffline]=useState(false);
+  const [outdated,setOutdated]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const [theme,setTheme]=useState(()=>localStorage.getItem('nse-theme')||'dark');
@@ -31,6 +42,13 @@ export default function App(){
   },[]);
   useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('nse-theme',theme)},[theme]);
   useEffect(()=>{refresh();const t=setInterval(refresh,2500);return()=>clearInterval(t)},[refresh]);
+  useEffect(()=>{
+    const check=async()=>{if(await isOutdated())setOutdated(true)};
+    check();
+    const t=setInterval(check,60000);
+    window.addEventListener('focus',check);
+    return()=>{clearInterval(t);window.removeEventListener('focus',check)};
+  },[]);
   function open(id){setTab(id);setError('');setNotice('');window.scrollTo(0,0)}
 
   const live=status.live_orders_enabled;
@@ -57,6 +75,7 @@ export default function App(){
       {TABS.map(t=><button key={t.id} className={`tab-btn${tab===t.id?' active':''}`} onClick={()=>open(t.id)}>{t.label}</button>)}
     </nav>
 
+    {outdated&&<div className="notice" role="status">Trabot was updated, and this page is from the older version. <button onClick={()=>window.location.reload()}>Load the new version</button></div>}
     {offline&&<div className="error" role="alert"><AlertTriangle size={16}/>Trabot isn't answering. This page may be out of date.</div>}
     {error&&<div className="error" role="alert"><AlertTriangle size={16}/>{error}</div>}
     {notice&&<div className="notice" role="status">{notice}</div>}

@@ -11,6 +11,8 @@ answered() { case "$1" in 200|401) echo yes ;; *) echo "no ($1)" ;; esac; }
 wait_up() { for _ in $(seq 30); do [ "$(answered "$(code $url/api/status)")" = yes ] && return; sleep 1; done; return 1; }
 
 expect "dashboard page" 200 "$(code $url/)"
+expect "browsers check for a newer page" "no-cache" \
+  "$(curl -s -D - -o /dev/null -m 10 $url/ | tr -d '\r' | sed -n 's/^[Cc]ache-[Cc]ontrol: //p')"
 expect "API" yes "$(answered "$(code $url/api/status)")"
 expect "other websites are refused" 403 "$(code -X POST -H 'Sec-Fetch-Site: cross-site' $url/api/kill-switch)"
 expect "own dashboard is allowed" yes "$(answered "$(code -X POST -H 'Sec-Fetch-Site: same-origin' $url/api/kill-switch)")"
