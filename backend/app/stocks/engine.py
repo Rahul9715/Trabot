@@ -90,7 +90,9 @@ class Desk:
             store.put("auto_strategy", True)
         problems = store.reconcile()
         if problems:
-            self.halt("Saved positions don't match the fill history: " + "; ".join(problems))
+            # The one halt that paper money makes by itself: damaged records would also teach it wrong lessons.
+            self.halt(why := "Saved positions don't match the fill history: " + "; ".join(problems))
+            self.store.alert("IN", "records", why, "ERROR")
 
     def _event(self, kind: str, payload: dict, **extra) -> None:
         record_event(kind, {"book": self.book, **payload}, **extra)
@@ -112,7 +114,7 @@ class Desk:
             loosened = new.max_drawdown != old.max_drawdown or any(
                 new.market(c).capital < old.market(c).capital for c in MARKETS)
             if loosened and new.max_drawdown > (most := self.most_drawdown(new)):
-                raise ValueError(f"The fall that halts everything can't be more than ₹{most:,.0f}, which is "
+                raise ValueError(f"The largest fall can't be more than ₹{most:,.0f}, which is "
                                  f"{MAX_DRAWDOWN_SHARE:.0%} of the {'capital on real money' if self.book == 'LIVE' else 'capital of both markets'}")
             self.store.put("settings", new.model_dump())
             for code in MARKETS:
@@ -153,11 +155,11 @@ class Desk:
     def halted(self) -> str | None:
         return self.store.get("halt")
 
-    def switch(self, on: bool) -> None:
+    def switch(self, on: bool, by: str = "user") -> None:
         if on and self.halted:
             raise DeskError("The desk is halted. Clear the halt first.")
         if on:
-            self._event("STOCKS_DESK_ON", {}, actor="user")
+            self._event("STOCKS_DESK_ON", {}, actor=by)
         with self.store.tx():
             if on and self.halted:
                 raise DeskError("The desk was halted just now.")
@@ -221,6 +223,7 @@ class Desk:
         self._event("STOCKS_HALT_CLEARED", {"was": self.halted}, actor="user")
         with self.store.tx():
             self.store.put("halt", None)
+            self.store.clear("IN", "records")
             self.store.put("peak_trading_pnl", self.total_pnl())
 
     def _cancel_open(self, note: str, code: str | None = None) -> None:
@@ -1036,8 +1039,16 @@ class Desk:
         pnl = self.total_pnl()
         peak = max(self._peak(), pnl)
         self.store.put("peak_trading_pnl", peak)
-        if peak - pnl >= self.settings.max_drawdown and not self.halted:
-            self.halt(f"Drawdown of ₹{peak - pnl:,.0f} reached the ₹{self.settings.max_drawdown:,.0f} limit")
+        fell, most = peak - pnl, self.settings.max_drawdown
+        if self.book == "PAPER":  # keeps trading and learning, and says so, until you stop it
+            if fell < most:
+                self.store.clear("IN", "drawdown")
+            elif not self.store.one("SELECT 1 FROM alerts WHERE code='drawdown'"):
+                self.store.alert("IN", "drawdown", f"Paper trades in both markets are ₹{fell:,.0f} below their best result, past your "
+                                                   f"₹{most:,.0f} limit. Paper trading goes on. Real money would halt.")
+                self._event("STOCKS_PAPER_DRAWDOWN", {"fell_inr": round(fell, 2), "limit_inr": most})
+        elif fell >= most and not self.halted:
+            self.halt(f"Drawdown of ₹{fell:,.0f} reached the ₹{most:,.0f} limit")
 
     def _enter(self, market: Market, o: dict, q: Quote | None, day: str) -> None:
         code, symbol, desk = market.code, o["symbol"], self.settings
@@ -1056,11 +1067,11 @@ class Desk:
         if problem:
             return wait(f"Waiting: {problem}")
         held = self.store.all("SELECT symbol, frozen FROM positions WHERE market=?", code)
-        if any(p["frozen"] for p in held):
+        if self.book == "LIVE" and any(p["frozen"] for p in held):
             return wait("Waiting: confirm the suspected split first")
         if any(p["symbol"] == symbol for p in held):
             return self._reject(o, "Already holding this stock")
-        if len(held) >= cfg.max_positions:
+        if sum(not p["frozen"] for p in held) >= cfg.max_positions:
             return wait("Waiting: all position slots are in use")
         entered = self.store.one("SELECT COUNT(*) n FROM orders WHERE market=? AND side='BUY' "
                                  "AND status IN ('SENT','FILLED') AND session_day=?", code, day)["n"]

@@ -24,6 +24,7 @@ async def _lifespan(app):
     auth.announce_setup()
     helper = keeper.Keeper(lambda: refresh_intelligence(IntelligenceRefresh()))
     helper.start()
+    setups.start_paper()
     stocks_api.start()
     scanner_api.start()
     yield

@@ -6,6 +6,7 @@ is on, the strategy or your stock lists.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Annotated
 
@@ -14,11 +15,14 @@ from pydantic import BaseModel, StringConstraints, ValidationError
 
 from .friendly import sentence
 from .scanner import api as scanner_api
+from .scanner.settings import FIRST_STOCK_TRADES, FIRST_TRADES, ScannerSettings
 from .stocks import api as stocks_api
 from .stocks.engine import DeskError
 from .stocks.markets import MARKETS
+from .stocks.settings import DeskSettings
 from .stocks.store import utcnow
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/setups", tags=["setups"])
 MOST = 5
 DESK = ("max_drawdown", "max_cost_to_risk", "max_stop_loss_pct", "target_r")
@@ -26,13 +30,8 @@ MARKET = ("enabled", "capital", "risk_per_trade", "daily_loss_limit", "max_posit
 
 RECOMMENDED = {
     "id": "recommended", "name": "Recommended for ₹30,000",
-    "stocks": {
-        "max_drawdown": 3_000, "max_cost_to_risk": 0.25, "max_stop_loss_pct": 20, "target_r": 5,
-        "IN": {"enabled": True, "capital": 15_000, "risk_per_trade": 300, "daily_loss_limit": 600,
-               "max_positions": 2, "max_entries_per_day": 2},
-        "US": {"enabled": True, "capital": 15_000, "risk_per_trade": 600, "daily_loss_limit": 900,
-               "max_positions": 1, "max_entries_per_day": 1}},
-    "scanner": {},
+    "stocks": {**{k: DeskSettings.model_fields[k].default for k in DESK}, **FIRST_STOCK_TRADES},
+    "scanner": ScannerSettings().patched(FIRST_TRADES).model_dump(),
     "analyser": {"lots": 1, "max_risk": None, "min_pop": 0.4},
 }
 
@@ -52,6 +51,28 @@ def analyser() -> dict:
 
 def remember_analyser(lots: int, max_risk: float | None, min_pop: float) -> None:
     _store().put("analyser", {"lots": lots, "max_risk": max_risk, "min_pop": min_pop})
+
+
+def start_paper() -> None:
+    """Paper trading is on by itself. Each desk is turned on once, so turning it off or halting it later holds.
+
+    Real money isn't touched. Limits you never saved become the recommended ones.
+    """
+    for desk, limits, mode in ((stocks_api.desk(), "stocks", {"mode": "AUTO"}), (scanner_api.scanner(), "scanner", {})):
+        store = desk.store
+        if store.get("started_itself"):
+            continue
+        try:
+            if (desk.halted or "").startswith("Drawdown of"):  # made by an older version, not by you
+                desk.clear_halt()
+            fresh = store.get("settings") is None
+            if fresh or mode:
+                desk.update_settings({**(RECOMMENDED[limits] if fresh else {}), **mode})
+            if not desk.halted and not desk.is_on:
+                desk.switch(True, by="system")
+            store.put("started_itself", True)
+        except Exception:  # the dashboard must still open. It is tried again at the next start
+            log.exception("Paper trading could not be turned on in %s", limits)
 
 
 def current() -> dict:

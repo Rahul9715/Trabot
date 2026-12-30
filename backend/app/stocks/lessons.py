@@ -31,12 +31,13 @@ TRAITS = {              # name -> (what it says, test on a trade's traits)
     "NARROW": ("evenings when fewer than 60% of stocks are in an uptrend", lambda t: t["breadth"] < 0.60),
     "LOWER": ("signals outside the strategy's five best that evening", lambda t: t["place"] > 5),
     "SHORT": ("trades that bet on a fall", lambda t: t["short"]),
+    "LATE": ("trades found after noon", lambda t: t["late"]),
 }
 RECORD = Path(__file__).with_name("lessons_record.json")
 KEYS = [f"{s}:{x}" for s in STOCK_STRATEGIES for x in ("JUMPY", "STRETCHED", "NARROW", "LOWER", WEAK)]
 # The Scanner's ways of trading, on paper only. An option trade is only followed when it is taken.
 SCANNER_KEYS = ["INTRADAY:JUMPY", "INTRADAY:SHORT", "SWING:JUMPY", "SWING:STRETCHED", "SWING_US:JUMPY", "SWING_US:STRETCHED",
-                "MONTHLY:JUMPY", "MONTHLY:STRETCHED", "OPTIONS:SHORT"]
+                "MONTHLY:JUMPY", "MONTHLY:STRETCHED", "OPTIONS:SHORT", "OPTION_DAY:SHORT", "OPTION_DAY:LATE"]
 
 
 class Seen(NamedTuple):

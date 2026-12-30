@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from .scanner.settings import LABELS
 
 NAMES = {"IN": "India", "US": "US", **LABELS, "capital": "Capital", "risk_per_trade": "Risk per trade",
-         "daily_loss_limit": "Daily loss limit", "max_drawdown": "The fall that stops trading",
+         "daily_loss_limit": "Daily loss limit", "max_drawdown": "The largest fall",
          "max_positions": "Max open trades", "max_entries_per_day": "Max new trades per day",
          "max_cost_to_risk": "Costs as a share of the risk", "max_stop_loss_pct": "Maximum stop-loss",
          "target_r": "Target", "slippage_bps": "Slippage", "symbols": "My list", "strategy": "Strategy",

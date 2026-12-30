@@ -3,9 +3,9 @@ import {Result} from './SettingsForm.jsx';
 
 const rs=n=>'₹'+Number(n).toLocaleString('en-IN'),yes=v=>v?'On':'Off',plain=v=>String(v);
 // [setting, name on the page, how to show it]
-const DESK=[['max_drawdown','Fall that halts everything',rs],['max_cost_to_risk','Costs as a share of the risk, at most',v=>`${Math.round(v*100)}%`],['max_stop_loss_pct','Maximum stop-loss',v=>`${v}%`],['target_r','Target, times the planned loss',plain]];
+const DESK=[['max_drawdown','Fall that gives a warning',rs],['max_cost_to_risk','Costs as a share of the risk, at most',v=>`${Math.round(v*100)}%`],['max_stop_loss_pct','Maximum stop-loss',v=>`${v}%`],['target_r','Target, times the planned loss',plain]];
 const MARKET=[['enabled','New trades',yes],['capital','Capital',rs],['risk_per_trade','Most to lose on one trade',rs],['daily_loss_limit','Daily loss limit',rs],['max_positions','Trades open at once',plain],['max_entries_per_day','New trades a day',plain]];
-const SCANNER=[['capital','Capital for each style',rs],['daily_loss_limit','Daily loss limit of a style',rs],['max_drawdown','Fall that stops a style',rs]];
+const SCANNER=[['capital','Capital for each style',rs],['daily_loss_limit','Daily loss limit of a style',rs],['max_drawdown','Fall that gives a warning',rs]];
 const STYLE=[['trade','New trades',yes],['risk_per_trade','Most to lose on one trade',rs],['max_positions','Trades open at once',plain],['max_entries_per_day','New trades a day',plain]];
 const ANALYSER=[['lots','Lots',plain],['max_risk','Largest loss',v=>v==null?'Same as the Scanner':rs(v)],['min_pop','Lowest chance of profit',v=>`${Math.round(v*100)}%`]];
 
@@ -39,14 +39,15 @@ export function Setups({call,reload,styles,watch}){
   const inUse=all.find(s=>s.diff.length===0),picked=ask&&all.find(s=>s.id===ask.id),full=d.saved.length>=d.most;
   return <section className="panel" id="setups">
     <div className="panel-title"><span>Setups</span><span className="pill">{inUse?`In use: ${inUse.name}`:'In use: your own numbers, not saved'}</span></div>
-    <p className="muted small">A setup holds every paper-money limit below. Switching never changes real-money limits, and never turns trading on.</p>
+    <p className="muted small">A setup holds every paper-money limit below. Switching never changes real-money limits, and never turns trading on or off.</p>
     <ul className="setups">{all.map(s=><li key={s.id}>
-      <div><b>{s.name}</b><div className="muted small">{s===inUse?'In use now':`${s.diff.length} number${s.diff.length===1?'':'s'} differ from now`}</div></div>
+      <div><b>{s.name}</b><div className="muted small">{s===inUse?'In use now':!s.diff.length?'Same numbers as now':`${s.diff.length} number${s.diff.length===1?'':'s'} differ from now`}</div></div>
       <div className="actions">
         <button disabled={busy||s===inUse} onClick={()=>setAsk({id:s.id,kind:'use'})}>{s.id===d.recommended.id?'Reset to defaults':'Use'}</button>
         {s.id!==d.recommended.id&&<><button className="secondary" disabled={busy||s===inUse} onClick={()=>setAsk({id:s.id,kind:'replace'})}>Replace</button>
           <button className="secondary" disabled={busy} onClick={()=>setAsk({id:s.id,kind:'delete'})}>Delete</button></>}
       </div></li>)}</ul>
+    <p className="muted small">{d.recommended.name}: ₹20,000 for one bought Nifty option a day, and ₹10,000 for Indian stocks. The option style lost about ₹190 a trade on past prices, so it is for practice and learning, not expected profit.</p>
     {picked&&<div className="setup-ask" role="group" aria-label="Confirm">
       {ask.kind==='use'?<><b>{picked.name} will change these numbers:</b>
         <div className="table-wrap"><table><thead><tr><th>Where</th><th>Limit</th><th>Now</th><th>New</th></tr></thead>

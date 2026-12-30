@@ -9,7 +9,7 @@ import {Considered} from './Considered.jsx';
 import {LivePanel,SettingsPanel,StockControls,useStockActions} from './Stocks.jsx';
 import {ScannerControls,ScannerLimits,useScannerActions} from './Scanner.jsx';
 import {Result} from './SettingsForm.jsx';
-import {country,currency,money,signed,tone,when} from './format.js';
+import {country,currency,money,optionLegs,signed,tone,when} from './format.js';
 
 const WAITING={PROPOSED:'Needs your approval',APPROVED:'Waiting for the market to open',SENT:'Sent to Upstox'};
 const FEED={LIVE:'Live',MARKET_CLOSED:'Connected, NSE is closed',WAITING:'Connected, waiting for prices',DISCONNECTED:'Connecting',NO_TOKEN:'Needs an Upstox token'};
@@ -19,8 +19,7 @@ const sum=xs=>xs.some(x=>x==null)?null:xs.reduce((a,b)=>a+b,0);
 
 function what(t){
   if(!t.legs) return `${t.direction>0?'Bought':'Sold short'} ${t.qty}`;
-  const [a,b]=JSON.parse(t.legs);
-  return `Bought ${a.strike} ${a.kind}, sold ${b.strike} ${b.kind}, ${t.qty} units`;
+  return `${optionLegs(t)}, ${t.qty} units`;
 }
 
 const JUMPS=[['controls','Controls'],['limits','Limits'],['trades','Open and waiting'],['past','Past trades'],['considered','Trades considered']];
@@ -42,10 +41,10 @@ function Why({books,scan}){
 // Both desks describe their trades differently. These bring them to one shape for the tables below.
 function stockDesk(d){
   const real=d.mode==='LIVE',markets=d.markets.filter(m=>!real||d.live.markets[m.code].used);
-  const name=m=>`Stocks, ${country(m)}`;
+  const name=m=>`Stocks, ${country(m)}`,used=markets.filter(m=>d.settings[m.code].enabled);
   const rupees=(n,m)=>m==='US'&&Math.abs(n)>=0.005?(d.fx?n*d.fx.rate:null):n;
   return {id:'stocks'+d.mode,tab:'stocks',real,title:'Stocks',on:d.on,halted:d.halted,alerts:d.alerts,
-    limits:markets.map(m=>{const s=d.settings[m.code];return `${country(m.code)}, ${rs(s.capital)}: ${s.enabled?`up to ${rs(s.risk_per_trade)} risk a trade, ${s.max_entries_per_day} new trade${s.max_entries_per_day===1?'':'s'} a day, ${s.max_positions} open at once. New trades stop for the day after losing ${rs(s.daily_loss_limit)}.`:'new trades are off.'}${m.locked_today?' That limit was reached today.':''}`}),capitalTotal:markets.reduce((a,m)=>a+d.settings[m.code].capital,0),mode:d.settings.mode==='AUTO'?'Trades by itself':'You approve each trade',
+    limits:markets.map(m=>{const s=d.settings[m.code];return `${country(m.code)}, ${rs(s.capital)}: ${s.enabled?`up to ${rs(s.risk_per_trade)} risk a trade, ${s.max_entries_per_day} new trade${s.max_entries_per_day===1?'':'s'} a day, ${s.max_positions} open at once. New trades stop for the day after losing ${rs(s.daily_loss_limit)}.`:'new trades are off.'}${m.locked_today?' That limit was reached today.':''}`}),capitalTotal:used.reduce((a,m)=>a+d.settings[m.code].capital,0),mode:d.settings.mode==='AUTO'?'Trades by itself':'You approve each trade',
     pnl:d.total_pnl_inr,currency:d.currency_pnl_inr,day:sum(markets.map(m=>rupees(m.day_pnl,m.code))),
     notes:markets.filter(m=>m.choice).map(m=>`Automatic choice for ${country(m.code)}: ${m.choice.order?.length?m.choice.order.map(x=>d.strategies[x]||x).join(', then '):'cash, no new trades'}.`),
     open:d.positions.map(p=>({key:p.market+p.symbol,symbol:p.symbol,desk:name(p.market),what:`Bought ${p.qty}`,cur:currency(p.market),entry:p.entry,last:p.mark,at:p.mark_at,
@@ -56,12 +55,12 @@ function stockDesk(d){
 }
 function scanner(d){
   const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
-  const stopped=d.styles.filter(s=>s.stopped).map(s=>s.label);
+  const trading=d.styles.filter(s=>d.settings[s.id].trade).map(s=>s.label);
   const row=t=>({key:t.id,symbol:t.symbol,desk:label[t.style],what:what(t),cur:currency(t.market),entry:t.entry,pnl:t.pnl,pnlCur:'INR'});
   return {id:'scanner',tab:'scanner',real:false,title:'Scanner',on:d.on,halted:d.halted,alerts:d.alerts,
-    limits:[`${d.styles.length} separate practice accounts, one for each style. A style stops for the day after losing ${rs(d.settings.daily_loss_limit)}.`],capitalTotal:d.settings.capital,capitalEach:true,mode:'Trades by itself',
-    pnl:sum(d.styles.map(s=>s.pnl)),day:sum(d.styles.map(s=>s.day_pnl)),notes:stopped.length?[`Stopped after losses: ${stopped.join(', ')}.`]:[],
-    open:d.open.map(t=>({...row(t),last:t.mark,at:t.mark_at,stop:t.stop,target:t.target,state:t.frozen?'Needs your answer':t.exit_reason?'Closing at the next live price':''})),
+    limits:[`${d.styles.length} separate practice accounts, one for each style. ${trading.length?`Trading: ${trading.join(', ')}`:'All of them only list setups'}. A style stops for the day after losing ${rs(d.settings.daily_loss_limit)}.`],capitalTotal:d.settings.capital,capitalEach:true,mode:'Trades by itself',
+    pnl:sum(d.styles.map(s=>s.pnl)),day:sum(d.styles.map(s=>s.day_pnl)),notes:[],
+    open:d.open.map(t=>({...row(t),last:t.mark,at:t.mark_at,stop:t.stop,target:t.target,goal:t.goal,state:t.frozen?'Needs your answer':t.exit_reason?'Closing at the next live price':''})),
     waiting:(d.on&&!d.halted?d.styles:[]).flatMap(s=>s.setups.filter(x=>x.status==='WAITING').map(x=>({key:x.id,symbol:x.symbol,desk:s.label,why:x.why,cur:currency(x.market),price:x.price,status:'Waiting for its price'}))),
     closed:d.closed};
 }
@@ -150,7 +149,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
         {open.length===0?<p className="muted">No open trades.</p>:
         <div className="table-wrap"><table><thead><tr><th>Name</th><th>Trade</th><th>Entry</th><th>Last price</th><th>Stop</th><th>Target</th><th>Result if closed now</th><th></th></tr></thead>
         <tbody>{open.map(t=><tr key={t.id}>{name(t)}<td>{t.what}</td><td>{money(t.entry,t.cur)}</td>
-          <td>{money(t.last,t.cur)}<div className="muted small">{when(t.at)}</div></td><td>{money(t.stop,t.cur)}{t.stopsOff&&<div className="red small">Off</div>}</td><td>{money(t.target,t.cur)}</td>
+          <td>{money(t.last,t.cur)}<div className="muted small">{when(t.at)}</div></td><td>{money(t.stop,t.cur)}{t.stopsOff&&<div className="red small">Off</div>}</td><td>{t.goal?`${t.symbol} at ${t.goal}`:money(t.target,t.cur)}</td>
           <td className={tone(t.pnl)}>{signed(t.pnl,t.pnlCur)}</td>
           <td>{t.state&&<div className="muted small">{t.state}</div>}<button className="secondary" onClick={()=>setTab(t.tab)}>Manage</button></td></tr>)}</tbody></table></div>}
       </section>

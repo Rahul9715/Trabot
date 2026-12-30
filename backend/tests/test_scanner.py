@@ -204,7 +204,7 @@ def test_india_feed_reads_quotes_bars_and_chain():
                                 "timestamp": "2027-02-01T10:00:00.000+05:30"}}})
         if path.endswith("/option/chain"):
             assert request.url.params["expiry_date"] == "2027-02-02"
-            leg = lambda k: {"instrument_key": k, "market_data": {"bid_price": 9, "ask_price": 10}}
+            leg = lambda k: {"instrument_key": k, "market_data": {"bid_price": 9, "ask_price": 10, "oi": 650}}
             return httpx.Response(200, json={"data": [{"strike_price": 25000, "underlying_spot_price": 25010,
                                                        "call_options": leg("C"), "put_options": leg("P")}]})
         return httpx.Response(200, json={"data": {"candles": [["2027-01-29T00:00:00+05:30", 1, 3, 1, 2, 50, 0]]}})
@@ -218,7 +218,7 @@ def test_india_feed_reads_quotes_bars_and_chain():
     assert t.at == ticks["NSE_INDEX|Nifty 50"].at == at("2027-02-01T10:00:00+05:30")
     assert feed.bars({"ABC": "NSE_EQ|INE1"}, NEXT, NEXT)["ABC"][0].close == 2
     spot, rows = feed.chain("NSE_INDEX|Nifty 50", date(2027, 2, 2))
-    assert spot == 25010 and rows[0]["CE"] == {"key": "C", "bid": 9, "ask": 10}
+    assert spot == 25010 and rows[0]["CE"] == {"key": "C", "bid": 9, "ask": 10, "oi": 650}
 
 
 def test_us_feed_reads_snapshots():
@@ -697,16 +697,15 @@ def test_a_held_stock_without_a_month_end_price_is_kept(world):
     assert "S59" not in world.scanner.store.get("monthly")["best"] and not world.trades(symbol="S59")[0]["exit_reason"]
 
 
-def test_daily_loss_and_drawdown_stop_new_trades_in_that_style_only(world):
+def test_a_daily_loss_stops_that_style_for_the_day_and_a_large_fall_only_warns(world):
     trades = bought(world)
     for t in trades:
         world.feeds["IN"].live[t["key"]]["price"] = t["entry"] * 0.5
     world.cycle("2027-02-01T10:30:00+05:30")
     s = world.scanner
-    assert s._blocked("MONTHLY", "2027-02-01") == "Stopped at its drawdown limit"
+    assert "drawdown:MONTHLY" in [a["code"] for a in s.store.all("SELECT * FROM alerts WHERE level='WARN'")]
     assert s.store.get("locked:MONTHLY") == "2027-02-01" and s._blocked("INTRADAY", "2027-02-01") is None
-    s.clear_halt()
-    assert s._blocked("MONTHLY", "2027-02-01") == "Daily loss limit reached"
+    assert s.is_on and not s.halted and s._blocked("MONTHLY", "2027-02-01") == "Daily loss limit reached"
     assert s._blocked("MONTHLY", "2027-02-02") is None and s.pnl("MONTHLY") < -10_000
 
 
@@ -789,7 +788,7 @@ def test_routes_and_the_kill_switch(world, monkeypatch):
     t = bought(world)[0]
     client = TestClient(main.app, raise_server_exceptions=False)
     view = client.get("/api/scanner/overview").json()
-    assert view["mode"] == "PAPER" and len(view["open"]) == 5 and len(view["styles"]) == 5
+    assert view["mode"] == "PAPER" and len(view["open"]) == 5 and len(view["styles"]) == 6
     assert client.patch("/api/scanner/settings", json={"capital": 1}).status_code == 422
     assert client.post(f"/api/scanner/trades/{t['id']}/close", json={}).status_code == 200
     assert client.post("/api/scanner/trades/nope/close", json={}).status_code == 409

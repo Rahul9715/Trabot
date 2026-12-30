@@ -25,7 +25,7 @@ def test_the_recommended_numbers_pass_every_check_and_reset_uses_them(web):
     assert desk.mode == "AUTO" and desk.IN.symbols == ["ITC"]            # not limits, so left alone
     assert not api.desk().is_on and not scan.is_on                       # it never turns trading on
     # The first trades are for 30,000 in total.
-    assert desk.IN.capital + desk.US.capital + scan.settings.capital * sum(
+    assert sum(m.capital for m in (desk.IN, desk.US) if m.enabled) + scan.settings.capital * sum(
         scan.settings.style(s).trade for s in STYLES) <= 30_000
 
 
@@ -94,3 +94,49 @@ def test_the_options_tab_remembers_its_numbers(web, monkeypatch):
 def test_a_refused_risk_names_the_style_and_the_highest_amount(web):
     got = web.patch("/api/scanner/settings", json={"capital": 20_000, "max_drawdown": 6_000}).json()["detail"]
     assert got.startswith("Intraday stocks (India): risk per trade") and "₹400" in got and "₹20,000" in got
+
+
+def restart(monkeypatch):
+    monkeypatch.setattr(api, "_desk", None)
+    monkeypatch.setattr(api, "_live", None)
+    monkeypatch.setattr(scanner_api, "_scanner", None)
+    setups.start_paper()
+
+
+def test_paper_trading_turns_itself_on_with_the_recommended_limits(monkeypatch, web):
+    restart(monkeypatch)
+    desk, scan = api.desk(), scanner_api.scanner()
+    assert desk.is_on and scan.is_on and desk.settings.mode == "AUTO"
+    assert desk.settings.IN.capital == 10_000 and scan.settings.capital == 20_000
+    assert not api.live_desk().is_on and api.live_desk().settings.mode == "SEMI" and not api.live_markets()
+
+
+@pytest.mark.parametrize("stop", ("switch", "halt"))
+def test_a_stop_by_you_holds_through_a_restart(monkeypatch, web, stop):
+    restart(monkeypatch)
+    for part in ("stocks", "scanner"):
+        web.post(f"/api/{part}/{stop}", json={"on": False})
+    restart(monkeypatch)
+    assert not api.desk().is_on and not scanner_api.scanner().is_on
+
+
+def test_the_update_keeps_your_limits_and_halts_but_not_one_made_by_trabot(monkeypatch, web):
+    web.patch("/api/stocks/settings", json={"IN": {"risk_per_trade": 321}})
+    web.patch("/api/scanner/settings", json={"capital": 60_000})
+    api.desk().halt("Drawdown of ₹5,100 reached the ₹5,000 limit")
+    scanner_api.scanner().halt("Emergency kill switch pressed")
+    restart(monkeypatch)
+    assert api.desk().is_on and api.desk().settings.IN.risk_per_trade == 321
+    assert scanner_api.scanner().halted and not scanner_api.scanner().is_on
+    assert scanner_api.scanner().settings.capital == 60_000
+
+
+def test_a_failure_to_turn_on_does_not_stop_the_server_and_is_tried_again(monkeypatch, web):
+    def broken(*a, **k):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr(type(api.desk()), "switch", broken)
+        setups.start_paper()
+        assert not api.desk().is_on and scanner_api.scanner().is_on
+    restart(monkeypatch)
+    assert api.desk().is_on

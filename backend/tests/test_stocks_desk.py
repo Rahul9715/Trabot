@@ -339,18 +339,39 @@ def test_daily_loss_lock_blocks_new_entries_for_the_session(world):
     assert world.position()
 
 
-def test_drawdown_halts_and_clearing_keeps_history_and_stays_off(world):
+def test_a_large_fall_on_paper_warns_and_trading_goes_on(world):
     p = world.buy()
     world.desk.update_settings({"max_drawdown": 100})
     world.data["IN"].prices["AAA"] = p["stop"] + 0.01
     world.go("2027-01-05T09:30:00+05:30")
     d = world.desk
-    assert "Drawdown" in d.halted and not d.is_on
+    assert "drawdown" in world.alerts() and d.is_on and not d.halted and d.enters("IN")
+    d.update_settings({"max_drawdown": 5_000})
+    world.go("2027-01-05T09:31:00+05:30")
+    assert "drawdown" not in world.alerts()
+
+
+def test_clearing_your_halt_keeps_history_and_stays_off(world):
+    world.buy()
+    d = world.desk
+    d.halt("Halted by you")
     with pytest.raises(DeskError):
         d.switch(True)
     before = d.total_pnl()
     d.clear_halt()
     assert d.halted is None and not d.is_on and d.total_pnl() == before
+
+
+def test_damaged_records_stop_paper_trading_with_an_alert(world):
+    world.buy()
+    world.desk.store.run("UPDATE positions SET qty=qty+1")
+    d = world.open_desk()
+    assert "don't match" in d.halted and not d.is_on and "records" in world.alerts()
+    with pytest.raises(DeskError):
+        d.clear_halt()
+    d.store.run("UPDATE positions SET qty=qty-1")
+    d.clear_halt()
+    assert "records" not in world.alerts()
 
 
 def test_restart_resumes_without_repeating_anything(world):

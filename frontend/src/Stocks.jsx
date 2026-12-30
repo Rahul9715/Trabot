@@ -287,7 +287,7 @@ function SettingsForm({d,codes,send,busy}){
   return <section className="panel">
     <div className="panel-title"><span>{real?'Stocks: real-money limits and watchlists':'Stocks: limits and watchlists'}</span></div>
     <div className="config-grid">
-      {field(null,'max_drawdown',`Halt everything after losing this much from the peak (₹, at most ${rs(d.most_drawdown)})`,500,`That is 30% of the ${real?'capital on real money':'capital of both markets'}.`)}
+      {field(null,'max_drawdown',`${real?'Halt everything':'Warn'} after losing this much from the peak (₹, at most ${rs(d.most_drawdown)})`,500,`${real?'':'Paper trading goes on. '}That is 30% of the ${real?'capital on real money':'capital of both markets'}.`)}
       {field(null,'max_cost_to_risk','Skip a trade if costs exceed this share of its risk (0.25 = 25%)',0.05)}
     </div>
     <div className="stock-markets">{codes.map(c=>{const overOrder=real&&Number(form.get(c,'capital'))/Number(form.get(c,'max_positions'))>d.live.max_order_inr;return <fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
