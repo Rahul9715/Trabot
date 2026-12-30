@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import timedelta
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
+from . import legacy
 from .scanner import api as scanner_api
-from .scanner.settings import INTRADAY, LABELS, MARKET_OF, OPTIONS, STYLES
+from .scanner.engine import TRAINED
+from .scanner.settings import INTRADAY, LABELS, MARKET_OF, OPTION_DAY, OPTIONS, STYLES
 from .stocks import api as stocks_api, lessons
 from .stocks.markets import MARKETS
 from .stocks.strategies import STRATEGIES
@@ -38,7 +41,7 @@ REASONS = {
 NOTES = [("Learned:", "LESSON"), ("Declined by you", "DECLINED"), ("Listed only", "LISTED"), ("Paper trading is off", "OFF"), ("Desk ", "OFF"),
          ("Switched to", "OFF"), ("Better-ranked", "FULL"), ("All position slots", "FULL"), ("Waiting: all position", "FULL"),
          ("Daily trade limit", "FULL"), ("Daily entry limit", "FULL"), ("Daily loss", "LIMIT"), ("Stopped at", "LIMIT"),
-         ("Already holding", "HELD"), ("Moved too far", "PRICE"), ("Waiting for fresh", "DATA"), ("Waiting for ", "PRICE"), ("Not traded in", "PRICE"),
+         ("Already holding", "HELD"), ("Moved too far", "PRICE"), ("The price moved back", "PRICE"), ("No usable price", "DATA"), ("One lot", "COST"), ("Waiting for fresh", "DATA"), ("Waiting for ", "PRICE"), ("Not traded in", "PRICE"),
          ("Too close to its circuit", "PRICE"), ("Entry window passed", "LATE"),
          ("The order never reached", "BROKER"), ("Upstox: ", "BROKER"), ("Waiting: another real", "FULL"),
          ("Waiting: too close", "LATE"), ("Waiting: Upstox has", "COST"), ("Confirm the suspected", "DATA"),
@@ -86,7 +89,7 @@ def _setups(scanner, style: str, since: str) -> list[dict]:
         "WHERE s.style=? AND s.session_day>=?", style, since)
     out = []
     for r in rows:
-        if style not in (OPTIONS, INTRADAY) and r["status"] is None and r["setup_status"] != "TRADED":
+        if style not in (OPTIONS, OPTION_DAY, INTRADAY) and r["status"] is None and r["setup_status"] != "TRADED":
             continue
         r["reason"] = {"TRADED": TAKEN, "WAITING": PENDING, "LISTED": "LISTED"}.get(r["setup_status"]) or _code(r["note"])
         out.append(r)
@@ -131,6 +134,31 @@ def _lessons(state: dict, log: list, keys: list[str], through: str | None = None
 FIELDS = ("id", "symbol", "rule", "session_day", "reason", "note", "why", "status", "share", "risked", "leave", "closed", "actual")
 
 
+@router.get("/latest")
+def latest(show: Literal["ALL", "TRADED", "NOT_TRADED"] = "ALL", limit: int = Query(20, ge=1, le=500)):
+    """The newest potential trades of every list together, with what was decided and why. For the Dashboard."""
+    paper, live, rows = stocks_api.desk(), stocks_api.live_desk(), []
+    since = (MARKETS["IN"].local_date(paper.clock()) - timedelta(days=366)).isoformat()
+    for code in MARKETS:
+        rows += [{**r, "source": f"Stocks, {'US' if code == 'US' else 'India'}", "real": False} for r in _stocks(paper, code, since)]
+        rows += [{**r, "source": f"Stocks, {'US' if code == 'US' else 'India'}", "real": True} for r in _stocks(live, code, since)]
+    for style in STYLES:
+        rows += [{**r, "source": LABELS[style], "real": False} for r in _setups(scanner_api.scanner(), style, since)]
+    for r in rows:
+        r["reason_label"] = REASONS[r["reason"]]
+    rows += [{**r, "real": False} for r in legacy.considered()]
+    traded = sum(r["reason"] == TAKEN for r in rows)
+    waiting = sum(r["reason"] == PENDING for r in rows)
+    if show != "ALL":
+        rows = [r for r in rows if (r["reason"] == TAKEN) == (show == "TRADED") and r["reason"] != PENDING]
+    rank = {TAKEN: 3, PENDING: 2, "LISTED": 0}  # the ones that are only listed are many, so they come last each day
+    rows.sort(key=lambda r: (r["session_day"], rank.get(r["reason"], 1)), reverse=True)
+    out = {"total": len(rows), "traded": traded, "waiting": waiting, "rows": [
+        {**{k: r[k] for k in ("symbol", "rule", "session_day", "reason", "reason_label", "note", "why", "source", "real")},
+         "id": f"{r['source']}-{r['real']}-{r['id']}"} for r in rows[:limit]]}
+    return out
+
+
 @router.get("")
 def decisions(source: str = "STOCKS_IN", days: int = 30):
     days = max(1, min(days, 366))
@@ -151,12 +179,12 @@ def decisions(source: str = "STOCKS_IN", days: int = 30):
         learned = _lessons(desk.lessons(market), desk.store.get(f"lesson_log:{market}", []), lessons.KEYS,
                            lessons.shipped().get(market, {}).get("through"))
     else:
-        store = scanner_api.scanner().store
+        store, known = scanner_api.scanner().store, scanner_api.scanner().lessons
         mine = lambda key: key.startswith(f"{source}:")
-        learned = _lessons({k: x for k, x in store.get("lessons", {}).items() if mine(k)},
+        learned = _lessons({k: x for k, x in known.items() if mine(k)},
                            [c for c in store.get("lesson_log", []) if mine(c["lesson"])],
-                           [k for k in lessons.SCANNER_KEYS if mine(k)], label=LABELS[source])
+                           [k for k in lessons.SCANNER_KEYS if mine(k)], TRAINED["through"] if source == OPTION_DAY else None, LABELS[source])
     return {"sources": [{"id": k, "label": v} for k, v in names.items()], "source": source, "market": market,
-            "days": _by_day(rows), "reasons": _by_reason(rows), "followed": source != OPTIONS, "total": len(rows),
+            "days": _by_day(rows), "reasons": _by_reason(rows), "followed": source not in (OPTIONS, OPTION_DAY), "total": len(rows),
             "rows": [{**{k: r[k] for k in FIELDS}, "reason_label": REASONS[r["reason"]]} for r in rows[:150]],
             "lessons": learned}

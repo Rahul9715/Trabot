@@ -221,7 +221,7 @@ class Desk:
         self._event("STOCKS_HALT_CLEARED", {"was": self.halted}, actor="user")
         with self.store.tx():
             self.store.put("halt", None)
-            self.store.put("peak_pnl", self.total_pnl())
+            self.store.put("peak_trading_pnl", self.total_pnl())
 
     def _cancel_open(self, note: str, code: str | None = None) -> None:
         self._set_status("PROPOSED", "CANCELLED", note, code)
@@ -346,11 +346,22 @@ class Desk:
         return {"currency": market.currency, "cash": cash,
                 "settled_cash": s.cash(code, market.local_date(self.clock()).isoformat()),
                 "equity": equity, "pnl": equity - funded, "funded": funded, "fx": rate,
-                "pnl_inr": equity * rate - funded_inr if rate else 0.0,
+                "pnl_inr": (equity - funded) * rate if rate else 0.0,  # from trading alone
+                "currency_inr": funded * rate - funded_inr if rate else 0.0,  # from the dollar rate moving since the money went in
                 "equity_inr": equity * rate if rate else None}
 
     def total_pnl(self) -> float:
+        """What trading made in rupees. The dollar rate is left out, so it can't halt trading or hide a loss."""
         return sum(self.account(c)["pnl_inr"] for c in MARKETS)
+
+    def currency_pnl(self) -> float:
+        return sum(self.account(c)["currency_inr"] for c in MARKETS)
+
+    def _peak(self) -> float:
+        saved = self.store.get("peak_trading_pnl")
+        if saved is None:  # an older version's peak also counted the dollar rate
+            saved = max(0.0, self.store.get("peak_pnl", 0.0) - max(0.0, self.currency_pnl()))
+        return saved
 
     def day_pnl(self, code: str, day: str) -> float:
         """P&L since the previous session's close, local currency."""
@@ -1023,8 +1034,8 @@ class Desk:
                                "WHERE market=? AND status IN ('PROPOSED','APPROVED')", utcnow(), code)
             self._event("STOCKS_DAILY_LOSS_LOCK", {"market": code, "day": day, "limit_inr": cfg.daily_loss_limit})
         pnl = self.total_pnl()
-        peak = max(self.store.get("peak_pnl", 0.0), pnl)
-        self.store.put("peak_pnl", peak)
+        peak = max(self._peak(), pnl)
+        self.store.put("peak_trading_pnl", peak)
         if peak - pnl >= self.settings.max_drawdown and not self.halted:
             self.halt(f"Drawdown of ₹{peak - pnl:,.0f} reached the ₹{self.settings.max_drawdown:,.0f} limit")
 

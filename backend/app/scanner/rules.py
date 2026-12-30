@@ -276,6 +276,82 @@ def debit_spread(chain: Sequence[dict], spot: float, direction: int, lot: int, m
     return reason
 
 
+# ── one bought option for the day: a break of the level that option sellers defend ──
+# The strike with the most open contracts is where option sellers have most at stake, so many traders treat it as
+# support or resistance. The trade opens when the index passes that strike and sellers are closing contracts there.
+WALL_BREAK = "WALL_BREAK"
+WALL_STRIKES = 8                # how far from the price to look for those strikes
+WALL_PASS = 0.0005              # past the strike by this share before it counts as broken
+WALL_BACK = 0.001               # back behind it by this share: the reason for the trade is gone
+WALL_LAST_MINUTE = 270          # 1:45 PM, the latest entry
+WALL_WAIT = 5                   # minutes to get usable prices after the break
+DAY_OPTION_STOP = 0.25          # below the option's highest price since it was bought
+LATE_MINUTE = 165               # noon, for what it can learn
+
+
+def walls(chain: Sequence[dict], spot: float) -> dict[int, tuple[float, float] | None]:
+    """{1: the strike above the price with the most open calls, -1: the one below with the most open puts}, each
+    with its open interest."""
+    rows = sorted(chain, key=lambda r: r["strike"])
+    out: dict[int, tuple[float, float] | None] = {1: None, -1: None}
+    if not rows or spot <= 0:
+        return out
+    atm = min(range(len(rows)), key=lambda i: abs(rows[i]["strike"] - spot))
+    for side, kind in ((1, "CE"), (-1, "PE")):
+        found = [((r.get(kind) or {}).get("oi") or 0, r["strike"]) for r in rows[max(0, atm - WALL_STRIKES):atm + WALL_STRIKES + 1]
+                 if side * (r["strike"] - spot) > 0]
+        if found and max(found)[0] > 0:
+            out[side] = max(found)[1], max(found)[0]
+    return out
+
+
+def wall_break(side: int, strike: float, start_oi: float, spot: float, oi: float | None) -> Signal | None:
+    """side 1: up through the calls' strike. -1: down through the puts' strike. start_oi is from 9:30 AM."""
+    if side * (spot - strike) <= WALL_PASS * strike or not oi or oi >= start_oi:
+        return None
+    return Signal(WALL_BREAK, side, strike, 0.0, 1 - oi / start_oi,
+                  f"Nifty at {spot:.2f} went {'above' if side > 0 else 'below'} {strike:.0f}, where most {'calls' if side > 0 else 'puts'} were "
+                  f"open this morning, and sellers closed {1 - oi / start_oi:.0%} of the contracts there.")
+
+
+def day_option_exit(side: int, spot: float, level: float, goal: float | None) -> str | None:
+    """The index levels that end the trade, apart from the option's own stop."""
+    if goal and side * (spot - goal) >= 0:
+        return f"Target reached: Nifty at {goal:.0f}, the next level sellers defend"
+    if side * (spot - level) < -WALL_BACK * level:
+        return f"Nifty went back {'below' if side > 0 else 'above'} {level:.0f}, so the reason for the trade is gone"
+    return None
+
+
+@dataclass(frozen=True)
+class Bought:
+    leg: Leg
+    qty: int
+    max_loss: float     # planned, at the stop, with fees. A fast move can lose more
+    fees: float
+    cost: float
+
+
+def buy_option(chain: Sequence[dict], spot: float, direction: int, lot: int, max_risk: float, cash: float) -> Bought | str:
+    """One lot of the option nearest the price, or why not."""
+    if not chain or spot <= 0 or lot <= 0:
+        return "The option chain is empty or incomplete"
+    kind = "CE" if direction > 0 else "PE"
+    row = min(chain, key=lambda r: abs(r["strike"] - spot))
+    q = row.get(kind)
+    if not q or not usable(q.get("bid"), q.get("ask")):
+        return "The nearest strike has no tight two-sided price"
+    leg = Leg(q["key"], kind, row["strike"], 1, q["bid"], q["ask"])
+    fee_in = costs.option("BUY", leg.ask, lot)
+    fee = fee_in + costs.option("SELL", leg.ask * (1 - DAY_OPTION_STOP), lot)
+    loss, cost = DAY_OPTION_STOP * leg.ask * lot + fee, leg.ask * lot + fee_in
+    if loss > max_risk:
+        return f"One lot could lose ₹{loss:,.0f} at its stop, over the ₹{max_risk:,.0f} limit"
+    if cost > cash:
+        return f"One lot costs ₹{cost:,.0f}, and ₹{cash:,.0f} is free"
+    return Bought(leg, lot, round(loss, 2), round(fee_in, 2), round(cost, 2))
+
+
 # ── sizing for stocks ────────────────────────────────────────────────────────
 def stock_size(style: str, price: float, stop_distance: float, risk: float, max_value: float) -> tuple[float, str | None]:
     """(quantity, refusal). Money is in the stock's own currency."""

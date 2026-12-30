@@ -11,7 +11,7 @@
 ## Safety status
 
 - The application starts in paper mode.
-- The Dashboard shows the trades of the Stocks and Scanner tabs. Its kill switch halts both.
+- The Dashboard shows the status, controls, limits and trades of the Stocks and Scanner tabs, and every trade considered with its reason. Its kill switch halts both.
 - Before connecting a funded account, complete the checklist in `docs/LIVE_TRADING.md`.
 - Never put credentials, OAuth tokens, passwords or client secrets in source control, screenshots or chat.
 

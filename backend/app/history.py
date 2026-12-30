@@ -1,4 +1,4 @@
-"""Every closed trade from the Stocks and Scanner tabs, newest first. Nothing here is ever deleted."""
+"""Every past trade of the Stocks and Scanner tabs and of the old Dashboard engine, newest first. Nothing is ever deleted."""
 from __future__ import annotations
 
 import json
@@ -6,6 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 
+from . import legacy
 from .scanner import api as scanner_api
 from .scanner.settings import LABELS
 from .stocks import api as stocks_api
@@ -29,8 +30,8 @@ def _stock(t: dict) -> dict:
 def _scanned(t: dict) -> dict:
     what = f"{'Bought' if t['direction'] > 0 else 'Sold short'} {_qty(t['qty'])}"
     if t["legs"]:
-        a, b = json.loads(t["legs"])
-        what = f"Bought {a['strike']:g} {a['kind']}, sold {b['strike']:g} {b['kind']}, {_qty(t['qty'])} units"
+        legs = ", ".join(f"{'bought' if g['side'] > 0 else 'sold'} {g['strike']:g} {g['kind']}" for g in json.loads(t["legs"]))
+        what = f"{legs[0].upper()}{legs[1:]}, {_qty(t['qty'])} units"
     return {"id": f"scanner-{t['id']}", "desk": LABELS[t["style"]], "symbol": t["symbol"], "trade": what,
             "price_currency": MARKETS[t["market"]].currency, "entry": t["entry"], "exit": t["exit"],
             "result": round(t["pnl"], 2), "result_currency": "INR", "reason": t["exit_reason"],
@@ -49,5 +50,9 @@ def history(book: Literal["PAPER", "LIVE"] = "PAPER", limit: int = Query(25, ge=
         n = store.one(f"SELECT COUNT(*) n, COALESCE(SUM({result}>0),0) won FROM {table} WHERE {closed}")
         total, won = total + n["n"], won + n["won"]
         rows += map(view, store.all(f"SELECT * FROM {table} WHERE {closed} ORDER BY closed_at DESC, id LIMIT ?", offset + limit))
-    rows.sort(key=lambda t: t["closed_at"], reverse=True)
+    if book == "PAPER":
+        old = legacy.trades()
+        total, won = total + len(old), won + sum((t["result"] or 0) > 0 for t in old)
+        rows += old
+    rows.sort(key=lambda t: t["closed_at"] or t["opened_at"], reverse=True)
     return {"book": book, "total": total, "won": won, "trades": rows[offset:offset + limit]}

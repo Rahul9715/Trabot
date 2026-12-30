@@ -114,7 +114,7 @@ def overview():
                        "setups": s.store.all("SELECT * FROM setups WHERE style=? AND session_day=? ORDER BY status='TRADED' DESC, "
                                              "status='WAITING' DESC, score DESC LIMIT 25", name, latest)})
     return {"mode": "PAPER", "on": s.is_on, "halted": s.halted, "settings": s.settings.model_dump(), "styles": styles,
-            "markets": [_market_view(s, c) for c in MARKETS], "range": s.store.get("range"), "not_offered": NOT_OFFERED,
+            "markets": [_market_view(s, c) for c in MARKETS], "range": s.store.get("range"), "walls": s.store.get("walls"), "not_offered": NOT_OFFERED,
             "open": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NULL ORDER BY opened_at"),
             "closed": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 50"),
             "alerts": s.store.all("SELECT * FROM alerts ORDER BY level, since")}

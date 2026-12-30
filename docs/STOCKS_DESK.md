@@ -53,7 +53,7 @@ New trades need at least half the watchlist to be above its 200-day average.
 | Daily loss limit | ₹1,000 | ₹1,500 |
 | Open positions | 2 | 1 |
 
-All are editable in the Stocks tab. Every new trade stops after a ₹5,000 fall from peak P&L. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
+All are editable in the Stocks tab and on the Dashboard. Every new trade stops after a ₹5,000 fall from the best trading result. Changes in the dollar rate don't count towards it, and the Dashboard shows them on their own line. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
 
 ### Stop-loss controls (Dashboard tab)
 

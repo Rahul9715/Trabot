@@ -1,0 +1,19 @@
+{
+ "through": "2026-11-06",
+ "lessons": {
+  "OPTION_DAY:LATE": {
+   "status": "NOTICED",
+   "since": "2026-11-06",
+   "evidence": {
+    "trades": 65,
+    "others": 171,
+    "average": -0.4070384986830087,
+    "other_average": 0.057123857791564245,
+    "weeks": 48,
+    "t": 3.1613989113039,
+    "enough": true,
+    "passed": true
+   }
+  }
+ }
+}

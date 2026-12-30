@@ -14,18 +14,11 @@ const FIELDS=[
   ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
 ];
 
-export function StocksTab({call}){
-  const [d,setD]=useState(null);
-  const [err,setErr]=useState('');
-  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
-  const [askAuto,setAskAuto]=useState(false);
-  const [note,setNote]=useState('');
+// What the buttons and forms of one book do. Shared by the Stocks tab and the Dashboard.
+export function useStockActions(call,d,load){
   const [busy,setBusy]=useState(false);
-  const [view,setView]=useState(null); // null follows whichever book is switched on
-  const load=useCallback(async()=>{
-    try{setD(await call('/api/stocks/overview'+(view?`?book=${view}`:'')));setLost('');}catch(e){setLost(e.message);}
-  },[view]);
-  useEffect(()=>{load();const t=setInterval(load,4000);return()=>clearInterval(t)},[load]);
+  const [err,setErr]=useState('');
+  const [note,setNote]=useState('');
   async function act(path,body,done,method='POST'){
     setBusy(true);setErr('');setNote('');
     // Always name the book on screen, so a click can't land on the other one.
@@ -33,23 +26,25 @@ export function StocksTab({call}){
     try{await call(url,method,body??{});setNote(done);await load();return true;}
     catch(e){setErr(e.message);return false;}finally{setBusy(false)}
   }
+  const sendSettings=async changes=>{await call('/api/stocks'+(d.mode==='LIVE'?'/live/settings':'/settings'),'PATCH',changes);await load()};
+  return {busy,err,note,setErr,act,sendSettings};
+}
+
+export function StocksTab({call}){
+  const [d,setD]=useState(null);
+  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
+  const [view,setView]=useState(null); // null follows whichever book is switched on
+  const load=useCallback(async()=>{
+    try{setD(await call('/api/stocks/overview'+(view?`?book=${view}`:'')));setLost('');}catch(e){setLost(e.message);}
+  },[view]);
+  useEffect(()=>{load();const t=setInterval(load,4000);return()=>clearInterval(t)},[load]);
+  const {busy,err,note,setErr,act,sendSettings}=useStockActions(call,d,load);
   if(!d) return <section className="panel">{lost?<div className="error">{lost}</div>:<p className="muted">Loading the stock desk…</p>}</section>;
 
   const real=d.mode==='LIVE',live=d.live;
-  const sendSettings=async changes=>{await call('/api/stocks'+(real?'/live/settings':'/settings'),'PATCH',changes);await load()};
-  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.'
-    :d.stops_off_until?'Stop-losses are off.':'Open positions are still protected by their stops.';
   // The real book lists only markets that have used real money.
   const shown=d.markets.filter(m=>!real||live.markets[m.code].used);
-  const auto=d.settings.mode==='AUTO';
   const waiting=d.orders.filter(o=>['PROPOSED','APPROVED','SENT'].includes(o.status));
-  const asks=waiting.filter(o=>o.status==='PROPOSED').length;
-  const setMode=(mode,done)=>act(real?'/live/settings':'/settings',{mode},done,'PATCH');
-  function pickMode(mode){
-    if(mode==='SEMI'){setAskAuto(false);return real?act('/live/ask-first',{},'Approval mode is on.'):setMode(mode,'Approval mode is on.');}
-    if(real) return setAskAuto(true);  // never on one key press
-    setMode(mode,`Automatic mode is on.${asks?` ${asks} waiting trade${asks===1?' was':'s were'} approved.`:''}`);
-  }
   const past=d.orders.filter(o=>!waiting.includes(o));
   return <>
     {lost&&<div className="error" role="alert">This page couldn't be refreshed: {lost}</div>}
@@ -58,33 +53,7 @@ export function StocksTab({call}){
 
     <LivePanel d={d} act={act} busy={busy} call={call} setErr={setErr} setView={setView}/>
 
-    <section className={'panel'+(real?' real-book':'')}>
-      <div className="control-row">
-        <div>
-          <b>Stock desk is {d.halted?'halted':d.on?'on':'off'}</b> <span className={'pill '+(real?'red':'green')}>{real?'REAL MONEY':'Paper money'}</span>
-          <p className="muted">{d.halted?d.halted+'. '+stops
-            :!d.on?'Off means no new trades. '+stops
-            :auto?`Automatic: it places its own ${real?'REAL':'paper'} trades within your limits.`
-            :'Approval: it suggests trades after each close, and you approve them.'}</p>
-        </div>
-        <div className="actions">
-          <select className="mode-select stock-mode" aria-label="Trading mode" value={d.settings.mode} disabled={busy}
-            onChange={e=>pickMode(e.target.value)}>
-            <option value="SEMI">Approval: I approve each trade</option><option value="AUTO">Automatic: trade within my limits</option>
-          </select>
-          {d.halted?<button disabled={busy} onClick={()=>act(real?'/live/halt/clear':'/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
-            :<button className={d.on?'secondary':''} disabled={busy||(!d.on&&real&&!live.active)} onClick={()=>act(real&&!d.on?'/live/switch-on':'/switch',{on:!d.on},d.on?'Desk turned off.':'Desk turned on.')}>{d.on?'Turn off':'Turn on'}</button>}
-          {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Desk halted. Waiting trades were cancelled.')}>Halt now</button>}
-        </div>
-      </div>
-      {real&&askAuto&&!auto&&<div role="group" aria-label="Confirm automatic mode">
-        <p className="small">From now on Trabot places REAL orders without asking you, up to {rs(live.max_order_inr)} an order and {live.max_buys_per_day} purchases in 24 hours, within the limits below.</p>
-        {asks>0&&<p className="small">These waiting trades still need your approval: {waiting.filter(o=>o.status==='PROPOSED').map(o=>`${o.symbol}, up to ${o.qty} at ${money(o.limit_price,CUR[o.market])} or less`).join('; ')}.</p>}
-        <button className="danger" disabled={busy} onClick={async()=>{if(await setMode('AUTO','Automatic mode is on for real money.')) setAskAuto(false)}}>Place real orders automatically</button>{' '}
-        <button className="secondary" onClick={()=>setAskAuto(false)}>Keep approving each trade</button></div>}
-      {d.alerts.length>0&&<ul className="stock-alerts">{d.alerts.map(a=><li key={a.market+a.code} className={a.level==='ERROR'?'bad':''}>
-        <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
-    </section>
+    <StockControls d={d} act={act} busy={busy}/>
 
     <div className="stock-markets">{shown.map(m=><MarketCard key={m.code} m={m} fx={d.fx} badge={real?'Real money':live.markets[m.code].active?'Now on real money: no new paper trades':''}/>)}</div>
 
@@ -133,6 +102,49 @@ export function StocksTab({call}){
 
     <SettingsPanel key={d.mode} d={d} send={sendSettings} busy={busy}/>
   </>;
+}
+
+// On or off, approval or automatic, and halt, for the book in d.
+export function StockControls({d,act,busy,alerts=true}){
+  const [askAuto,setAskAuto]=useState(false);
+  const real=d.mode==='LIVE',live=d.live,auto=d.settings.mode==='AUTO';
+  const waiting=d.orders.filter(o=>['PROPOSED','APPROVED','SENT'].includes(o.status));
+  const stops=real&&!(live.allowed&&live.login_until&&!live.broker_orders.some(o=>o.needs_input))?'Some real positions are NOT protected by stops until the problems below are fixed.'
+    :d.stops_off_until?'Stop-losses are off.':'Open positions are still protected by their stops.';
+  const asks=waiting.filter(o=>o.status==='PROPOSED').length;
+  const setMode=(mode,done)=>act(real?'/live/settings':'/settings',{mode},done,'PATCH');
+  function pickMode(mode){
+    if(mode==='SEMI'){setAskAuto(false);return real?act('/live/ask-first',{},'Approval mode is on.'):setMode(mode,'Approval mode is on.');}
+    if(real) return setAskAuto(true);  // never on one key press
+    setMode(mode,`Automatic mode is on.${asks?` ${asks} waiting trade${asks===1?' was':'s were'} approved.`:''}`);
+  }
+  return <section className={'panel'+(real?' real-book':'')}>
+      <div className="control-row">
+        <div>
+          <b>Stock desk is {d.halted?'halted':d.on?'on':'off'}</b> <span className={'pill '+(real?'red':'green')}>{real?'REAL MONEY':'Paper money'}</span>
+          <p className="muted">{d.halted?d.halted+'. '+stops
+            :!d.on?'Off means no new trades. '+stops
+            :auto?`Automatic: it places its own ${real?'REAL':'paper'} trades within your limits.`
+            :'Approval: it suggests trades after each close, and you approve them.'}</p>
+        </div>
+        <div className="actions">
+          <select className="mode-select stock-mode" aria-label="Trading mode" value={d.settings.mode} disabled={busy}
+            onChange={e=>pickMode(e.target.value)}>
+            <option value="SEMI">Approval: I approve each trade</option><option value="AUTO">Automatic: trade within my limits</option>
+          </select>
+          {d.halted?<button disabled={busy} onClick={()=>act(real?'/live/halt/clear':'/halt/clear',{},'Halt cleared. The desk stays off until you turn it on.')}>Clear halt</button>
+            :<button className={d.on?'secondary':''} disabled={busy||(!d.on&&real&&!live.active)} onClick={()=>act(real&&!d.on?'/live/switch-on':'/switch',{on:!d.on},d.on?'Desk turned off.':'Desk turned on.')}>{d.on?'Turn off':'Turn on'}</button>}
+          {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Desk halted. Waiting trades were cancelled.')}>Halt now</button>}
+        </div>
+      </div>
+      {real&&askAuto&&!auto&&<div role="group" aria-label="Confirm automatic mode">
+        <p className="small">From now on Trabot places REAL orders without asking you, up to {rs(live.max_order_inr)} an order and {live.max_buys_per_day} purchases in 24 hours, within the limits below.</p>
+        {asks>0&&<p className="small">These waiting trades still need your approval: {waiting.filter(o=>o.status==='PROPOSED').map(o=>`${o.symbol}, up to ${o.qty} at ${money(o.limit_price,CUR[o.market])} or less`).join('; ')}.</p>}
+        <button className="danger" disabled={busy} onClick={async()=>{if(await setMode('AUTO','Automatic mode is on for real money.')) setAskAuto(false)}}>Place real orders automatically</button>{' '}
+        <button className="secondary" onClick={()=>setAskAuto(false)}>Keep approving each trade</button></div>}
+      {alerts&&d.alerts.length>0&&<ul className="stock-alerts">{d.alerts.map(a=><li key={a.market+a.code} className={a.level==='ERROR'?'bad':''}>
+        <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
+  </section>;
 }
 
 function MarketCard({m,fx,badge}){
@@ -189,13 +201,14 @@ function SplitForm({p,real,act,busy}){
 
 const NAMES={IN:'India',US:'United States'};
 
-function LivePanel({d,act,busy,call,setErr,setView}){
+// setView: only for a page that shows one book at a time.
+export function LivePanel({d,act,busy,call,setErr,setView}){
   const [asking,setAsking]=useState(null); // market waiting for confirmation
   const [typed,setTyped]=useState('');
   const live=d.live,real=d.mode==='LIVE';
   const close=()=>{setAsking(null);setTyped('')};
-  async function toPaper(c){if(await act(`/live/off?market=${c}`,{},`${NAMES[c]} is back on paper. No new real trades there. Any real positions keep their stops.`))setView(null);}
-  async function toReal(c){if(await act('/live/on',{market:c,confirm:typed},`${NAMES[c]} now uses REAL money, in approval mode.`)){close();setView('LIVE');}}
+  async function toPaper(c){if(await act(`/live/off?market=${c}`,{},`${NAMES[c]} is back on paper. No new real trades there. Any real positions keep their stops.`))setView?.(null);}
+  async function toReal(c){if(await act('/live/on',{market:c,confirm:typed},`${NAMES[c]} now uses REAL money, in approval mode.`)){close();setView?.('LIVE');}}
   async function login(){
     // Open the tab during the click, or the browser blocks it as a pop-up.
     const tab=window.open('','_blank');
@@ -216,7 +229,7 @@ function LivePanel({d,act,busy,call,setErr,setView}){
       </div>
       <div className="actions">
         <button className="secondary" disabled={busy} onClick={login}>Log in to Upstox</button>
-        {(live.active||held||live.broker_orders.length>0||live.halted)&&
+        {setView&&(live.active||held||live.broker_orders.length>0||live.halted)&&
           <button className="secondary" onClick={()=>setView(real?'PAPER':'LIVE')}>{real?'Show paper trades':'Show real trades'}</button>}
       </div>
     </div>
@@ -229,7 +242,8 @@ function LivePanel({d,act,busy,call,setErr,setView}){
         </div>
       </div>
       {!m.active&&m.positions>0&&<p className="red small">You still hold {m.positions} real position{m.positions===1?'':'s'} here. {live.allowed&&live.login_until?'Stops are still running.':'Stops are NOT running.'}</p>}
-      {asking===c&&!m.active&&(live.blockers.length>0?<><p className="small">Before you can switch {NAMES[c]}:</p><ul className="small">{live.blockers.map(b=><li key={b}>{b}</li>)}</ul></>:<>
+      {asking===c&&!m.active&&(live.blockers.length>0?<><p className="small">Before you can switch {NAMES[c]}:</p><ul className="small">{live.blockers.map(b=><li key={b}>{b}</li>)}</ul>
+        {live.halted&&<button disabled={busy} onClick={()=>act('/live/halt/clear',{},'The real-money halt is cleared.')}>Clear the real-money halt</button>}</>:<>
         <p className="small">Trabot will send real {NAMES[c]} orders to your Upstox account. You can lose this money, and no strategy beat simply holding the same stocks in the backtests.
           The real-money desk goes to approval mode{m.used?'':', with your paper limits for this market'}. One buy can't exceed {money(live.max_order_inr)}, with at most {live.max_buys_per_day} buys in 24 hours across both markets.</p>
         <label className="small">Type REAL MONEY to confirm <input value={typed} onChange={e=>setTyped(e.target.value)}/></label>{' '}
@@ -254,7 +268,7 @@ function OutcomeForm({label,save,busy,zero}){
     <button disabled={busy||!(none||(Number(qty)>0&&Number(price)>0))} onClick={()=>save(Number(qty),none?0:Number(price))}>Record</button></div>;
 }
 
-function SettingsPanel(props){
+export function SettingsPanel(props){
   const {d}=props,codes=Object.keys(d.live.markets).filter(c=>d.mode!=='LIVE'||d.live.markets[c].used);
   // A market that joins the real book brings its own limits, so the form starts again.
   return codes.length>0?<SettingsForm key={codes.join()} {...props} codes={codes}/>:null;
@@ -266,7 +280,7 @@ function SettingsForm({d,codes,send,busy}){
   const list=v=>Array.isArray(v)?v.join(' '):v;
   const save=edits=>send(Object.fromEntries(Object.entries(edits).map(([k,v])=>[k,typeof v?.symbols==='string'?{...v,symbols:v.symbols.split(/[\s,]+/).filter(Boolean)}:v])));
   return <section className="panel">
-    <div className="panel-title"><span>{real?'Real-money limits and watchlists':'Limits and watchlists'}</span></div>
+    <div className="panel-title"><span>{real?'Stocks: real-money limits and watchlists':'Stocks: limits and watchlists'}</span></div>
     <div className="config-grid">
       {field(null,'max_drawdown',`Halt everything after losing this much from the peak (₹, at most ${rs(d.most_drawdown)})`,500,`That is 30% of the ${real?'capital on real money':'capital of both markets'}.`)}
       {field(null,'max_cost_to_risk','Skip a trade if costs exceed this share of its risk (0.25 = 25%)',0.05)}

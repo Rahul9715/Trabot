@@ -241,7 +241,7 @@ def test_a_trade_isnt_stuck_when_nobody_wants_a_worthless_option(scan_world):  #
 # ── history and learning ────────────────────────────────────────────────────
 def paper(store, style, i, day, risked, direction=1, reason="Stop hit", traits=None, simulated=None):
     ref = f"{style}{i}{day}"
-    store.run("INSERT INTO setups VALUES (?,?,'IN',?,'k','R',?,?,100,2,1,'w','TRADED','',?)", ref, style, f"X{i}", direction, day, day)
+    store.run("INSERT INTO setups VALUES (?,?,'IN',?,'k','R',?,?,100,2,1,'w','TRADED','',?,NULL)", ref, style, f"X{i}", direction, day, day)
     if traits is not None:
         store.run("INSERT INTO chances (source,market,symbol,strategy,signal_day,session_day,reason,traits,value,stop_distance,limit_price,"
                   "status,mark,seen,risked,ref) VALUES (?,'IN',?,'R',?,?,'SETUP',?,1000,2,100,'DONE',100,?,?,?)",
@@ -278,7 +278,7 @@ def test_the_scanner_learns_from_its_paper_trades_and_then_skips(scan_world):  #
         s._list(c, OPTIONS, "IN", "NIFTY", "k", signal, NEXT)
         s._list(c, OPTIONS, "IN", "OTHER", "k", rules.Signal("TREND_SPREAD", 1, 100.0, 0.0, 1.0, "why"), NEXT)
     found = scan_world.setups(OPTIONS)
-    assert found["NIFTY"]["status"] == "SKIPPED" and found["NIFTY"]["note"] == "Learned: Options (India): skip trades that bet on a fall"
+    assert found["NIFTY"]["status"] == "SKIPPED" and found["NIFTY"]["note"] == "Learned: Option spreads (India): skip trades that bet on a fall"
     assert found["OTHER"]["status"] == "WAITING"
 
 

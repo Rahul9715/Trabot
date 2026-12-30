@@ -17,6 +17,7 @@ import logging
 import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from ..audit import record_event
 from ..stocks import chances, events, holidays, lessons
@@ -26,7 +27,7 @@ from ..stocks.store import Store, utcnow
 from ..stocks.strategies import raise_stop
 from . import costs, rules
 from .feeds import Tick
-from .settings import INTRADAY, LABELS, MARKET_OF, MONTHLY, MONTHLY_MAX_FALL, OPTIONS, SWING, SWING_US, STYLES, ScannerSettings
+from .settings import INTRADAY, LABELS, MARKET_OF, MONTHLY, MONTHLY_MAX_FALL, OPTION_DAY, OPTIONS, SWING, SWING_US, STYLES, ScannerSettings
 
 log = logging.getLogger("trabot.scanner")
 
@@ -69,6 +70,8 @@ STOCK_WINDOW = (5, 60)           # minutes after the open
 RANGE_WINDOW = (rules.RANGE_MINUTES, rules.RANGE_MINUTES + 3)
 OPTION_WINDOW = (15, 75)
 CHAINS_PER_CYCLE = 5
+# What replaying past sessions taught before the first live trade (scripts/options_replay.py). "through" is its last session.
+TRAINED = json.loads(Path(__file__).with_name("option_record.json").read_text())
 NEAR_CIRCUIT = 0.01
 
 
@@ -91,11 +94,15 @@ class Scanner:
         holidays.load(store)
         with store._connection() as c:
             c.executescript(SCHEMA + chances.SCHEMA)
+            # Columns that older databases don't have. level and goal are index prices that end a bought option's trade.
+            for table, column in (("setups", "traits TEXT"), ("paper_trades", "level REAL"), ("paper_trades", "goal REAL")):
+                if column.split()[0] not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
             # Stock trades opened by an older version have no target. Their planned loss gives the starting stop's distance.
             c.execute("UPDATE paper_trades SET target=entry+direction*?*max_loss/(qty*fx) WHERE target IS NULL AND "
                       "legs IS NULL AND closed_at IS NULL", (rules.STOCK_TARGET_R,))
             # Option trades opened by an older version could be held into expiry day.
-            for t in c.execute("SELECT id, key, expiry FROM paper_trades WHERE legs IS NOT NULL AND closed_at IS NULL").fetchall():
+            for t in c.execute("SELECT id, key, expiry FROM paper_trades WHERE style='OPTIONS' AND closed_at IS NULL").fetchall():
                 try:
                     c.execute("UPDATE paper_trades SET exit_by=MIN(exit_by,?) WHERE id=?",
                               (self._exit_by(MARKETS["IN"], date.fromisoformat(t[2]), t[1].startswith("NSE_INDEX|")).isoformat(), t[0]))
@@ -231,7 +238,8 @@ class Scanner:
                 if code == "IN":
                     steps[2:2] = [("range", lambda: self._opening_range(market, session)),
                                   ("intraday", lambda: self._enter_intraday(market, session)),
-                                  ("options", lambda: self._enter_options(market, session))]
+                                  ("options", lambda: self._enter_options(market, session)),
+                                  ("option_day", lambda: self._option_day(market, session))]
             for name, step in [*steps, ("expire", lambda: self._expire(market)), ("events", lambda: self._read_events(code))]:
                 try:
                     if step() is not False:  # False: still waiting to retry, so keep the alert
@@ -326,6 +334,10 @@ class Scanner:
         return None
 
     # ── learning from every setup that was followed and every paper trade ───
+    @property
+    def lessons(self) -> dict:
+        return {**TRAINED["lessons"], **self.store.get("lessons", {})}
+
     @staticmethod
     def _traits(vol: float, price: float, bars: list, side: int = 1) -> dict:
         above = bars[-1].close / rules.sma(bars, 200) - 1 if len(bars) >= 200 else 0.0  # unknown for a new listing
@@ -336,20 +348,20 @@ class Scanner:
         settled = (today - timedelta(days=SETTLE_DAYS)).isoformat()
         # A paper trade counts with its own result. Options have nothing else, because skipped ones have no price history.
         rows = self.store.all(
-            "SELECT s.style, COALESCE(c.signal_day, s.session_day) day, s.direction, c.traits, CASE WHEN p.closed_at IS NOT NULL "
+            "SELECT s.style, COALESCE(c.signal_day, s.session_day) day, s.direction, COALESCE(c.traits, s.traits) traits, CASE WHEN p.closed_at IS NOT NULL "
             "AND p.exit_reason!='Closed by you' THEN p.pnl/p.max_loss ELSE c.risked END risked FROM setups s "
             "LEFT JOIN chances c ON c.ref=s.id LEFT JOIN paper_trades p ON p.setup_id=s.id "
             "WHERE (c.id IS NOT NULL OR p.id IS NOT NULL) AND s.session_day<=?", today.isoformat())
         seen = []
         for x in rows:
             traits = json.loads(x["traits"] or "{}") or ({"short": x["direction"] < 0} if x["style"] == OPTIONS else None)
-            if x["risked"] is not None and traits and (x["style"] in (INTRADAY, OPTIONS) or x["day"] <= settled):
+            if x["risked"] is not None and traits and (x["style"] in (INTRADAY, OPTIONS, OPTION_DAY) or x["day"] <= settled):
                 seen.append(lessons.Seen(x["style"], date.fromisoformat(x["day"]), x["risked"], False, traits))
-        old = self.store.get("lessons", {})
+        old = self.lessons
         new, changes = lessons.learn(old, seen, today, lessons.SCANNER_KEYS)
         if changes:
             record_event("SCANNER_LESSONS_CHANGED", {"changes": changes})
-        if new != old:
+        if new != old:  # until then the shipped record stands
             with self.store.tx():
                 self.store.put("lessons", new)
                 self.store.put("lesson_log", [*changes, *self.store.get("lesson_log", [])][:50])
@@ -414,15 +426,15 @@ class Scanner:
         """Save a setup. With found (the day and the price then), it is also followed to see what it would have made."""
         setup_id, status = uuid.uuid4().hex, "WAITING" if traded else "LISTED"
         traits = traits or {"short": s.direction < 0}
-        state = self.store.get("lessons", {})
+        state = self.lessons
         lesson = next((k for k in lessons.SCANNER_KEYS if k.startswith(f"{style}:") and state.get(k, {}).get("status") == "USED"
                        and lessons.TRAITS[k.split(":")[1]][1]({"swing": 0, "above": 0, **traits})), None)
         if traded and lesson:
             status, note = "SKIPPED", f"Learned: {lessons.describe(lesson, LABELS[style])}"
         new = c.execute("INSERT OR IGNORE INTO setups (id,style,market,symbol,key,rule,direction,session_day,price,"
-                  "stop_distance,score,why,status,note,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  "stop_distance,score,why,status,note,created_at,traits) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (setup_id, style, code, symbol, key, s.rule, s.direction, day.isoformat(), s.price,
-                   s.stop_distance, s.score, s.why, status, "" if status == "WAITING" else note, utcnow())).rowcount
+                   s.stop_distance, s.score, s.why, status, "" if status == "WAITING" else note, utcnow(), json.dumps(traits))).rowcount
         fx = self.usd_inr() if code == "US" else 1.0
         if not new or not found or not fx or c.execute(
                 "SELECT 1 FROM chances WHERE source=? AND symbol=? AND strategy=? AND status IN ('WAITING','OPEN')",
@@ -661,6 +673,83 @@ class Scanner:
                        max_loss=deal.max_loss, tied=deal.margin, mark=deal.legs[0].exit - deal.legs[1].exit, mark_at=tick.at,
                        legs=[leg.__dict__ for leg in deal.legs], expiry=expiry.isoformat(), exit_by=exit_by.isoformat())
 
+    def _option_day(self, market: Market, session: Session) -> None:
+        """Note at 9:30 AM where most options are open. When Nifty breaks through and sellers leave, buy one lot."""
+        day, minute, feed = session.day.isoformat(), self._minute(session), self.feeds["IN"]
+        state = self.store.get("walls") or {}
+        if state.get("day") != day:
+            if minute < RANGE_WINDOW[0]:
+                return
+            state = {"day": day, "note": None, "levels": []}
+            u = None if minute >= RANGE_WINDOW[1] else feed.universe(session.day).underlyings.get(rules.OPTION_TESTED)
+            expiry = min((e for e in u.lots if e >= session.day), default=None) if u else None
+            if minute >= RANGE_WINDOW[1]:
+                state["note"] = "The 9:30 AM levels were missed, so no option is bought today"
+            elif not expiry:
+                state["note"] = "No Nifty options are listed"
+            elif expiry == session.day:
+                state["note"] = "Nifty options expire today, so none is bought"
+            else:
+                spot, rows, _ = self._live_chain(u.key, expiry)  # raises until it is fresh, so the next cycle tries again
+                state.update(expiry=expiry.isoformat(), key=u.key, lot=u.lots[expiry],
+                             levels=[[side, *w] for side, w in rules.walls(rows, spot).items() if w])
+                if not state["levels"]:
+                    raise DataError("Nifty's option chain has no open interest yet")
+            self.store.put("walls", state)
+            return
+        if state["note"] or minute < RANGE_WINDOW[0] + 1:
+            return
+        if "broke" not in state:
+            if minute >= rules.WALL_LAST_MINUTE:
+                return
+            tick = feed.ticks([state["key"]]).get(state["key"])
+            if self._stale(tick) or not any(s * (tick.price - k) > rules.WALL_PASS * k for s, k, _ in state["levels"]):
+                return
+            spot, rows, _ = self._live_chain(state["key"], date.fromisoformat(state["expiry"]))
+            held = {(r["strike"], kind): (r.get(kind) or {}).get("oi") for r in rows for kind in ("CE", "PE")}
+            signal = next((x for s, k, oi in state["levels"]
+                           if (x := rules.wall_break(s, k, oi, spot, held.get((k, "CE" if s > 0 else "PE"))))), None)
+            if not signal:
+                return
+            state["broke"] = minute
+            with self.store.tx() as c:
+                self._list(c, OPTION_DAY, "IN", rules.OPTION_TESTED, state["key"], signal, session.day,
+                           traits={"short": signal.direction < 0, "late": minute >= rules.LATE_MINUTE})
+                self.store.put("walls", state)
+        for x in self._waiting(OPTION_DAY, day):
+            if minute - state["broke"] > rules.WALL_WAIT:
+                self._note(x, x["note"] or "No usable price in time", skip=True)
+            else:
+                self._buy_option(session, x, state)
+
+    def _live_chain(self, key: str, expiry: date) -> tuple[float, list[dict], Tick]:
+        """The chain has no timestamp, so the underlying's own quote shows whether it is live."""
+        tick = self.feeds["IN"].ticks([key]).get(key)
+        spot, rows = self.feeds["IN"].chain(key, expiry)
+        if self._stale(tick) or not spot or abs(spot / tick.price - 1) > 0.005:
+            raise DataError(f"Waiting for option prices: {self._stale(tick) or 'the option chain is behind the market'}")
+        return spot, rows, tick
+
+    def _buy_option(self, session: Session, x: dict, state: dict) -> None:
+        try:
+            spot, rows, tick = self._live_chain(x["key"], date.fromisoformat(state["expiry"]))
+        except DataError as e:
+            return self._note(x, str(e))
+        if rules.day_option_exit(x["direction"], spot, x["price"], None):
+            return self._note(x, "The price moved back before it could be bought", skip=True)
+        deal = rules.buy_option(rows, spot, x["direction"], state["lot"], self.settings.OPTION_DAY.risk_per_trade,
+                                self.account(OPTION_DAY)["free"])
+        if isinstance(deal, str):
+            return self._note(x, deal, skip=True)
+        quote = self.feeds["IN"].ticks([deal.leg.key]).get(deal.leg.key)
+        if old := self._stale(quote) or (None if quote.traded else "no trade today"):
+            return self._note(x, f"Waiting for fresh option prices: {old}")
+        goal = rules.walls(rows, spot)[x["direction"]]
+        self._open(x, session.day.isoformat(), qty=deal.qty, fx=1.0, entry=deal.leg.ask, entry_charges=deal.fees,
+                   stop=deal.leg.ask * (1 - rules.DAY_OPTION_STOP), target=None, max_loss=deal.max_loss, tied=deal.cost,
+                   mark=deal.leg.bid, mark_at=tick.at, legs=[deal.leg.__dict__], expiry=state["expiry"],
+                   exit_by=session.day.isoformat(), level=x["price"], goal=goal[0] if goal else None)
+
     @staticmethod
     def _exit_by(market: Market, expiry: date, index: bool) -> date:
         """The last session an option is held in: the one before expiry for an index, a week before for a stock,
@@ -676,14 +765,14 @@ class Scanner:
         return expiry > day and self._sessions(market, day.isoformat(), self._exit_by(market, expiry, True)) >= rules.OPTION_MIN_SESSIONS
 
     def _open(self, x: dict, day: str, *, qty, fx, entry, entry_charges, stop, target, max_loss, tied, mark, mark_at,
-              legs=None, expiry=None, exit_by=None) -> None:
+              legs=None, expiry=None, exit_by=None, level=None, goal=None) -> None:
         trade_id = uuid.uuid4().hex
         row = {"id": trade_id, "setup_id": x["id"], "style": x["style"], "market": x["market"], "symbol": x["symbol"],
                "key": x["key"], "rule": x["rule"], "direction": 1 if legs else x["direction"], "qty": qty,
                "legs": json.dumps(legs) if legs else None, "expiry": expiry, "exit_by": exit_by, "fx": fx,
                "entry": entry, "entry_charges": entry_charges, "stop": stop, "target": target, "high": entry,
                "last_close": mark, "max_loss": max_loss, "tied": tied, "mark": mark, "mark_at": mark_at.isoformat(),
-               "opened_day": day, "opened_at": utcnow()}
+               "opened_day": day, "opened_at": utcnow(), "level": level, "goal": goal}
         row["pnl"] = self._value(row, mark, legs)[0]
         # Audit first: if the ledger can't be written, this raises and there is no trade.
         record_event("SCANNER_PAPER_ENTRY", {k: row[k] for k in ("style", "symbol", "direction", "qty", "entry",
@@ -727,7 +816,7 @@ class Scanner:
                 continue
             self.store.clear(market.code, code)
             if now_legs:
-                price = now_legs[0]["bid"] - now_legs[1]["ask"]
+                price = now_legs[0]["bid"] - sum(g["ask"] for g in now_legs[1:])
             elif t["frozen"] or (t["opened_day"] != session.day.isoformat() and (
                     self._listed_split(market, t, tick) or
                     abs(tick.price / t["last_close"] - 1) > JUMP or self._adjusted(market, session, t, tick))):
@@ -743,19 +832,20 @@ class Scanner:
             self._mark(market, session, t, price, tick, now_legs)
 
     @staticmethod
-    def _leg_prices(session: Session, t: dict, legs: list[dict], ticks: dict, spot: float) -> list[dict] | str:
+    def _leg_prices(session: Session, trade: dict, legs: list[dict], ticks: dict, spot: float) -> list[dict] | str:
         """The legs at their live prices, or what is missing. Closing needs a buyer for the one held and a seller for the other."""
-        long, short = (ticks.get(g["key"]) for g in legs)
+        long, *sold = (ticks.get(g["key"]) for g in legs)
         bid = long.bid if long else None
-        if long and not bid and session.day.isoformat() >= t["exit_by"]:
+        if long and not bid and session.day.isoformat() >= trade["exit_by"]:
             held = legs[0]
             worthless = (spot - held["strike"]) * (1 if held["kind"] == "CE" else -1) <= 0
             bid = 0.0 if worthless else None  # nobody wants it this close to expiry, so it is left to lapse
         if bid is None:
             return "nobody is bidding for the option it holds"
-        if not short or not short.ask:
+        if any(not t or not t.ask for t in sold):
             return "nobody is offering the option it has to buy back"
-        return [{**legs[0], "bid": bid, "ask": long.ask or bid}, {**legs[1], "bid": short.bid or 0.0, "ask": short.ask}]
+        return [{**legs[0], "bid": bid, "ask": long.ask or bid},
+                *({**g, "bid": t.bid or 0.0, "ask": t.ask} for g, t in zip(legs[1:], sold))]
 
     def _listed_split(self, market: Market, t: dict, tick: Tick) -> tuple[float, str] | None:
         """A bonus or split that the exchange lists and that fits the price."""
@@ -788,7 +878,7 @@ class Scanner:
         worth = [max(0.0, (bars[-1].close - g["strike"]) * (1 if g["kind"] == "CE" else -1)) for g in legs]
         at_expiry = [{**g, "bid": w, "ask": w} for g, w in zip(legs, worth)]
         self._mark(market, session, {**t, "exit_reason": f"Expired with {t['symbol']} at {bars[-1].close:.2f}"},
-                   worth[0] - worth[1], Tick(bars[-1].close, market.session(expiry).close), at_expiry)
+                   worth[0] - sum(worth[1:]), Tick(bars[-1].close, market.session(expiry).close), at_expiry)
         return True
 
     def _mark(self, market: Market, session: Session, t: dict, price: float, tick: Tick, legs: list[dict] | None) -> None:
@@ -799,7 +889,10 @@ class Scanner:
             reason = f"Stop hit at {t['stop']:.2f}"
         elif not reason and t["target"] and side * (price - t["target"]) >= 0:
             reason = f"Target reached at {t['target']:.2f}"
-        elif not reason and t["style"] == INTRADAY and (minute >= rules.SQUARE_OFF_MINUTE or t["opened_day"] != session.day.isoformat()):
+        elif not reason and t["style"] == OPTION_DAY and (gone := rules.day_option_exit(
+                1 if legs[0]["kind"] == "CE" else -1, tick.price, t["level"], t["goal"])):
+            reason = gone
+        elif not reason and t["style"] in (INTRADAY, OPTION_DAY) and (minute >= rules.SQUARE_OFF_MINUTE or t["opened_day"] != session.day.isoformat()):
             reason = "Closed before the end of the day"
         elif not reason and legs:
             today = session.day.isoformat()
