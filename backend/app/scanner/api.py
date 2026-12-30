@@ -16,7 +16,7 @@ from ..stocks.runner import Runner
 from ..stocks.store import Store
 from .engine import Scanner, ScannerError
 from .feeds import IndiaFeed, UsFeed
-from .settings import LABELS, MARKET_OF, STYLES
+from .settings import FIRST_STOCK_TRADES, FIRST_TRADES, LABELS, MARKET_OF, STYLES
 
 router = APIRouter(prefix="/api/scanner", tags=["scanner"])
 _scanner: Scanner | None = None
@@ -114,7 +114,7 @@ def overview():
                        "setups": s.store.all("SELECT * FROM setups WHERE style=? AND session_day=? ORDER BY status='TRADED' DESC, "
                                              "status='WAITING' DESC, score DESC LIMIT 25", name, latest)})
     return {"mode": "PAPER", "on": s.is_on, "halted": s.halted, "settings": s.settings.model_dump(), "styles": styles,
-            "markets": [_market_view(s, c) for c in MARKETS], "range": s.store.get("range"), "not_offered": NOT_OFFERED,
+            "markets": [_market_view(s, c) for c in MARKETS], "range": s.store.get("range"), "walls": s.store.get("walls"), "not_offered": NOT_OFFERED,
             "open": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NULL ORDER BY opened_at"),
             "closed": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 50"),
             "alerts": s.store.all("SELECT * FROM alerts ORDER BY level, since")}
@@ -145,6 +145,13 @@ def switch(body: Switch):
 @router.patch("/settings")
 def patch_settings(changes: dict):
     return _do(lambda: scanner().update_settings(changes)).model_dump()
+
+
+@router.post("/first-trades")
+def first_trades():
+    """The first paper trades with ₹30,000 in total. It changes paper limits in both tabs and turns nothing on."""
+    stocks_api.patch_settings(FIRST_STOCK_TRADES)
+    return _do(lambda: scanner().update_settings(FIRST_TRADES)).model_dump()
 
 
 @router.post("/halt")

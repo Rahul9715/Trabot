@@ -29,8 +29,8 @@ def _stock(t: dict) -> dict:
 def _scanned(t: dict) -> dict:
     what = f"{'Bought' if t['direction'] > 0 else 'Sold short'} {_qty(t['qty'])}"
     if t["legs"]:
-        a, b = json.loads(t["legs"])
-        what = f"Bought {a['strike']:g} {a['kind']}, sold {b['strike']:g} {b['kind']}, {_qty(t['qty'])} units"
+        legs = ", ".join(f"{'bought' if g['side'] > 0 else 'sold'} {g['strike']:g} {g['kind']}" for g in json.loads(t["legs"]))
+        what = f"{legs[0].upper()}{legs[1:]}, {_qty(t['qty'])} units"
     return {"id": f"scanner-{t['id']}", "desk": LABELS[t["style"]], "symbol": t["symbol"], "trade": what,
             "price_currency": MARKETS[t["market"]].currency, "entry": t["entry"], "exit": t["exit"],
             "result": round(t["pnl"], 2), "result_currency": "INR", "reason": t["exit_reason"],

@@ -241,7 +241,7 @@ def test_a_trade_isnt_stuck_when_nobody_wants_a_worthless_option(scan_world):  #
 # ── history and learning ────────────────────────────────────────────────────
 def paper(store, style, i, day, risked, direction=1, reason="Stop hit", traits=None, simulated=None):
     ref = f"{style}{i}{day}"
-    store.run("INSERT INTO setups VALUES (?,?,'IN',?,'k','R',?,?,100,2,1,'w','TRADED','',?)", ref, style, f"X{i}", direction, day, day)
+    store.run("INSERT INTO setups VALUES (?,?,'IN',?,'k','R',?,?,100,2,1,'w','TRADED','',?,NULL)", ref, style, f"X{i}", direction, day, day)
     if traits is not None:
         store.run("INSERT INTO chances (source,market,symbol,strategy,signal_day,session_day,reason,traits,value,stop_distance,limit_price,"
                   "status,mark,seen,risked,ref) VALUES (?,'IN',?,'R',?,?,'SETUP',?,1000,2,100,'DONE',100,?,?,?)",

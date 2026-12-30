@@ -6,16 +6,14 @@
         # date,open,high,low,close,volume, and the fund to compare with
     python -m scripts.scanner_backtest momentum 50000 2 daily/ niftybees.csv         # capital, positions
     python -m scripts.scanner_backtest intraday minutes/                    # SYMBOL.csv: timestamp,open,high,low,close,volume
-    python -m scripts.scanner_backtest options rolling/                     # NIFTY_*.json.gz, format in docs/SCANNER.md
 
-Results are split into an earlier and a later half.
+Results are split into an earlier and a later half. Options have their own script, options_replay.py.
 """
 from __future__ import annotations
 
 import csv
 import functools
 import glob
-import gzip
 import json
 import math
 import os
@@ -29,8 +27,6 @@ from app.scanner import costs, rules
 from app.scanner.engine import LIQUID
 from app.stocks.strategies import Bar, raise_stop
 
-IST = timezone(timedelta(hours=5, minutes=30))
-NIFTY_LOT = 65
 
 
 def report(name: str, trades: list[tuple], split=None) -> None:
@@ -346,93 +342,6 @@ def intraday(folder: str) -> None:
     report("OPENING_RANGE", trades)
 
 
-# ── index options ────────────────────────────────────────────────────────────
-CHECKS = {5, 370, *range(15, 376, 15)}  # minutes after 9:15
-
-
-def option_file(path: str) -> dict:
-    with gzip.open(path) as f:
-        series = json.load(f).get("series") or {}
-    out = {}
-    for name, s in series.items():
-        kind = "CE" if name.endswith("CALL") else "PE"
-        if len({len(s.get(k, [])) for k in ("timestamp", "close", "strike", "spot")}) != 1:
-            continue
-        for stamp, price, strike, spot in zip(s["timestamp"], s["close"], s["strike"], s["spot"]):
-            t = datetime.fromtimestamp(stamp, IST)
-            minute = t.hour * 60 + t.minute - 555
-            if minute in CHECKS and price and strike:
-                out.setdefault((t.date(), minute), (spot, {}))[1][(kind, strike)] = price
-    return out
-
-
-def options(folder: str) -> None:
-    book: dict = {}
-    with Pool() as pool:
-        for part in pool.imap_unordered(option_file, glob.glob(os.path.join(folder, "NIFTY_*.json.gz")), chunksize=8):
-            for k, (spot, prices) in part.items():
-                book.setdefault(k, (spot, {}))[1].update(prices)
-    minutes = defaultdict(list)
-    for d, m in sorted(book):
-        minutes[d].append(m)
-    days = [d for d in sorted(minutes) if len(minutes[d]) >= 15 and d.weekday() < 5]
-    known = set(days)
-
-    def bar(d):
-        spots = [book[(d, m)][0] for m in minutes[d]]
-        return Bar(d, spots[0], max(spots), min(spots), spots[-1], 0)
-
-    def expiry(d):  # Nifty weeklies: Thursdays until August 2025, Tuesdays since; a holiday moves it a day earlier
-        e = d + timedelta(((3 if d < date(2025, 8, 29) else 1) - d.weekday()) % 7)
-        return e - timedelta(1) if e not in known and e - timedelta(1) in known and e > d else e
-
-    def quote(price):  # there is no order book in this data, so assume half a percent either side
-        half = max(0.1, price * 0.005)
-        return {"bid": max(price - half, 0.05), "ask": price + half}
-
-    bars, trades, free, refused = [bar(d) for d in days], [], 0, 0
-    for i in range(20, len(days) - 1):
-        d, s = days[i + 1], rules.trend(bars[max(0, i - 30):i + 1])
-        # Out in the last session before expiry. The live scanner takes the next week's options when too few sessions are
-        # left, but this data only has the nearest expiry, so those days are left out.
-        left = [x for x in days[i + 1:i + 8] if x < expiry(d)]
-        if i + 1 <= free or not s or len(left) < rules.OPTION_MIN_SESSIONS or (d, 15) not in book:
-            continue
-        spot, prices = book[(d, 15)]
-        chain = defaultdict(dict)
-        for (kind, strike), p in prices.items():
-            chain[strike][kind] = {"key": f"{kind}{strike}", **quote(p)}
-        deal = rules.debit_spread([{"strike": k, **v} for k, v in chain.items()], spot, s.direction, NIFTY_LOT, 5_000, 50_000, "INDEX")
-        if isinstance(deal, str):
-            refused += 1
-            continue
-        paid = rules.fees(deal.legs, deal.qty, False)
-        points, last = abs(deal.legs[0].strike - deal.legs[1].strike), None
-        stop, high = deal.debit * (1 - rules.OPTION_STOP), deal.debit
-        for j in range(i + 1, min(i + 1 + rules.OPTION_MAX_SESSIONS, len(days))):
-            if days[j] > left[-1]:
-                break
-            for m in minutes[days[j]]:
-                now = [book[(days[j], m)][1].get((g.kind, g.strike)) for g in deal.legs]
-                if None in now or (j == i + 1 and m <= 15):
-                    continue
-                legs = [rules.Leg(g.key, g.kind, g.strike, g.side, **quote(p)) for g, p in zip(deal.legs, now)]
-                value = legs[0].exit - legs[1].exit
-                gain, (stop, high) = (value - deal.debit) * deal.qty, raise_stop(stop, high, value)
-                last = (gain - paid - rules.fees(legs, deal.qty, True), j)
-                if gain >= rules.OPTION_TAKE * (points - deal.debit) * deal.qty or \
-                        value <= stop or (days[j] == left[-1] and m >= rules.SQUARE_OFF_MINUTE):
-                    break
-            else:
-                continue
-            break
-        if last:
-            trades.append((d, last[0], deal.max_loss))
-            free = last[1]
-    print(f"{refused} signals refused by the limits")
-    report("TREND_SPREAD", trades)
-
-
 if __name__ == "__main__":
     kind, *rest = sys.argv[1:] or [""]
     if kind == "short-term" and len(rest) == 5:
@@ -441,7 +350,5 @@ if __name__ == "__main__":
         momentum(float(rest[0]), int(rest[1]), rest[2], rest[3])
     elif kind == "intraday" and rest:
         intraday(rest[0])
-    elif kind == "options" and rest:
-        options(rest[0])
     else:
         sys.exit(__doc__)

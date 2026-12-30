@@ -164,7 +164,8 @@ class IndiaFeed:
                 leg = r.get(side) or {}
                 book = leg.get("market_data") or {}
                 if leg.get("instrument_key"):
-                    row[kind] = {"key": leg["instrument_key"], "bid": book.get("bid_price"), "ask": book.get("ask_price")}
+                    row[kind] = {"key": leg["instrument_key"], "bid": book.get("bid_price"), "ask": book.get("ask_price"),
+                                 "oi": book.get("oi")}
             rows.append(row)
         return spot, rows
 

@@ -201,7 +201,7 @@ def test_history_includes_scanner_trades():
     scan = scanner_api.scanner().store
     names = {r["name"] for r in scan.all("PRAGMA table_info(paper_trades)")}
     row = {"id": "x", "setup_id": "y", "style": "OPTIONS", "market": "IN", "symbol": "NIFTY", "key": "k", "rule": "r", "direction": 1,
-           "qty": 65, "legs": '[{"strike":25000,"kind":"CE"},{"strike":25200,"kind":"CE"}]', "fx": 1, "entry": 80, "entry_charges": 30,
+           "qty": 65, "legs": '[{"strike":25000,"kind":"CE","side":1},{"strike":25200,"kind":"CE","side":-1}]', "fx": 1, "entry": 80, "entry_charges": 30,
            "stop": 40, "high": 80, "last_close": 80, "max_loss": 5000, "tied": 5000, "mark": 120, "mark_at": "2027-02-01", "pnl": 2500,
            "opened_day": "2027-02-01", "opened_at": "2027-02-01", "closed_day": "2027-02-02", "closed_at": "2027-02-02", "exit": 120,
            "exit_reason": "Target reached"}

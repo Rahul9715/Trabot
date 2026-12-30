@@ -29,6 +29,6 @@ def charges(style: str, side: str, price: float, qty: float) -> float:
         raise ValueError("charges need BUY or SELL, a price and a quantity")
     if style == "INTRADAY":
         return intraday(side, price, qty)
-    if style == "OPTIONS":
+    if style in ("OPTIONS", "OPTION_DAY"):
         return option(side, price, qty)
     return stock_charges("US" if style == "SWING_US" else "IN", side, price, qty)
