@@ -9,6 +9,7 @@ from app import audit, history, main
 from app.scanner import api as scanner_api
 from app.stocks import api
 from app.stocks.engine import DeskError
+from app.stocks.markets import MARKETS
 from app.stocks.settings import DeskSettings
 from app.scanner.settings import ScannerSettings
 from tests.test_live_orders import w  # noqa: F401
@@ -392,3 +393,26 @@ def test_quantities_in_the_history_are_exact():
 @pytest.mark.parametrize("bad", ({"lots": 0}, {"max_risk": -5}, {"min_pop": 5}))
 def test_the_options_tab_refuses_impossible_numbers(bad):
     assert TestClient(main.app).post("/api/options/analyze", json={"underlying": "NIFTY", **bad}).status_code == 422
+
+
+def test_the_dollar_rate_is_neither_a_trading_result_nor_a_reason_to_halt(world):  # noqa: F811
+    d, s = world.desk, world.desk.store
+    d.switch(True)
+    world.go(EVENING)
+    before = {"rate": 90.0, "day": "2027-01-04", "source": "test"}
+    s.put("fx", before)
+    d._fund("US", 25_000)
+    s.put("fx", {**before, "rate": before["rate"] * 1.01})
+    assert d.total_pnl() == pytest.approx(0, abs=0.01) and d.currency_pnl() == pytest.approx(250)
+    # A peak saved by an older version counted the dollar rate. That part is taken off.
+    s.run("DELETE FROM kv WHERE k='peak_trading_pnl'")
+    s.put("peak_pnl", 250.0)
+    assert d._peak() == pytest.approx(0, abs=0.01)
+    s.put("fx", {**before, "rate": before["rate"] * 0.7})
+    assert d._peak() == 250  # and a fall in the dollar doesn't raise it
+    d._check_limits(MARKETS["IN"], "2027-01-05")
+    assert d.currency_pnl() == pytest.approx(-7_500) and d.halted is None
+    # A real trading loss of that size still halts, whatever the dollar did.
+    s.put("peak_trading_pnl", d.settings.max_drawdown + 1)
+    d._check_limits(MARKETS["IN"], "2027-01-05")
+    assert d.halted

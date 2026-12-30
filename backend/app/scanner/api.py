@@ -16,7 +16,7 @@ from ..stocks.runner import Runner
 from ..stocks.store import Store
 from .engine import Scanner, ScannerError
 from .feeds import IndiaFeed, UsFeed
-from .settings import FIRST_STOCK_TRADES, FIRST_TRADES, LABELS, MARKET_OF, STYLES
+from .settings import LABELS, MARKET_OF, STYLES
 
 router = APIRouter(prefix="/api/scanner", tags=["scanner"])
 _scanner: Scanner | None = None
@@ -145,13 +145,6 @@ def switch(body: Switch):
 @router.patch("/settings")
 def patch_settings(changes: dict):
     return _do(lambda: scanner().update_settings(changes)).model_dump()
-
-
-@router.post("/first-trades")
-def first_trades():
-    """The first paper trades with ₹30,000 in total. It changes paper limits in both tabs and turns nothing on."""
-    stocks_api.patch_settings(FIRST_STOCK_TRADES)
-    return _do(lambda: scanner().update_settings(FIRST_TRADES)).model_dump()
 
 
 @router.post("/halt")

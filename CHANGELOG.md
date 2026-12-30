@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased: options bought for the day, a ₹30,000 setup, and a replay of past option sessions
+- New Scanner style, on paper only: it buys one Nifty option when the index breaks through the strike with the most open contracts and sellers there are leaving. Target: the next such strike. Stop: back behind the level, or 25% below the option's highest price. Always sold by 3:10 PM, never bought on expiry day. It starts as list only.
+- **It lost money on past prices**, like every other way of trading options that was tried. `docs/OPTIONS_REPLAY.md` has the results, how large traders set targets and stops, and which data is free.
+- Recommended limits for the first paper trades with ₹30,000 in total: ₹20,000 for bought options and ₹10,000 for Indian stocks.
+- `scripts/options_replay.py` replays 1,197 Nifty and 861 Sensex sessions. What it learned counts as the first of the two tests a lesson needs.
+- Fixed: the published results for the option spread left out minutes with missing prices. They are replaced. The Scanner tab now says the spread lost money.
+- The Dashboard's starting capital leaves out a market where new trades are off, and names the Scanner styles that trade.
+
+## Unreleased: controls, statuses, past trades and considered trades on the Dashboard
+- The Dashboard again has the controls for trading: paper or real money, approval or automatic mode, turn on or off, halt and clear, capital, risk per trade, trades per day, trades open at once, daily loss limit, the overall fall that halts everything, stop-losses and the Scanner's limits. They are the same settings as in the Stocks and Scanner tabs, and the engine enforces them.
+- System status: green, amber or red for trading, price feeds, stop-losses, loss limits, news and open problems.
+- Past trades includes the trades of the removed Dashboard engine, read from the audit ledger.
+- Trades considered lists every potential trade, traded or not, with the reason. An empty list says why it is empty.
+- Fixed: the Stocks result included changes in the dollar rate on the US money, so it could show a profit without any trade. The two are now separate, and the limit on the overall fall counts trading only.
+- Fixed: after the kill switch, the page had no button to clear the halt of the real-money book.
+
+## Unreleased: the dashboard shows when it is out of date
+- After an update, the browser could keep showing the old dashboard, with buttons that no longer worked and "Backend not reachable". The server now tells browsers to check for a newer page each time.
+- A page left open through an update shows a message with a button that loads the new version.
+
 ## Unreleased: monthly picks keep a fixed stop
 - The stop of the Scanner's monthly picks (paper only) stays 20% below the purchase price again, because a trailing stop did worse on past prices: −4% instead of +26% from Nov 2022 to Dec 2026, both with the target. Every other stop still trails.
 

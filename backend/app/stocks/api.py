@@ -176,7 +176,7 @@ def overview(book: Book | None = None):
     s = d.store
     return {"mode": d.book, "live": _live_view(live), "on": d.is_on, "halted": d.halted, "most_drawdown": d.most_drawdown(), "settings": d.settings.model_dump(),
             "strategies": {"AUTO": "Automatic: Trabot chooses, or stays in cash", **{k: v.label for k, v in STRATEGIES.items()}},
-            "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(),
+            "fx": s.get("fx"), "total_pnl_inr": d.total_pnl(), "currency_pnl_inr": d.currency_pnl(),
             "markets": [_market_view(d, c) for c in MARKETS],
             "stops_off_until": d.stops_off_until,
             "positions": [{**p, "stop": d.stop_price(p), "at_broker": d.at_broker(p), "net_now": d.net_now(p)} for p in s.all("SELECT * FROM positions ORDER BY market, symbol")],

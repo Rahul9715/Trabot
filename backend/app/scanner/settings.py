@@ -84,5 +84,6 @@ FIRST_TRADES = {
     OPTIONS: {"trade": False, "risk_per_trade": 2_000},
     OPTION_DAY: {"trade": True, "risk_per_trade": 3_000, "max_positions": 1, "max_entries_per_day": 1}}
 FIRST_STOCK_TRADES = {
-    "max_drawdown": 3_000, "IN": {"enabled": True, "capital": 10_000, "risk_per_trade": 500, "daily_loss_limit": 1_000},
-    "US": {"enabled": False}}
+    "max_drawdown": 3_000,
+    "IN": {"enabled": True, "capital": 10_000, "risk_per_trade": 500, "daily_loss_limit": 1_000, "max_positions": 2, "max_entries_per_day": 2},
+    "US": {"enabled": False, "capital": 10_000, "risk_per_trade": 500, "daily_loss_limit": 1_000, "max_positions": 1, "max_entries_per_day": 1}}

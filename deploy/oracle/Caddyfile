@@ -35,6 +35,8 @@ http://:8088 {
 	}
 
 	handle {
+		# The browser asks for a newer page each time, so an update shows at once.
+		header Cache-Control no-cache
 		root * /opt/trabot/frontend/dist
 		try_files {path} /index.html
 		file_server

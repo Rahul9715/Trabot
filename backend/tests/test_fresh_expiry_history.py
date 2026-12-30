@@ -278,7 +278,7 @@ def test_the_scanner_learns_from_its_paper_trades_and_then_skips(scan_world):  #
         s._list(c, OPTIONS, "IN", "NIFTY", "k", signal, NEXT)
         s._list(c, OPTIONS, "IN", "OTHER", "k", rules.Signal("TREND_SPREAD", 1, 100.0, 0.0, 1.0, "why"), NEXT)
     found = scan_world.setups(OPTIONS)
-    assert found["NIFTY"]["status"] == "SKIPPED" and found["NIFTY"]["note"] == "Learned: Options (India): skip trades that bet on a fall"
+    assert found["NIFTY"]["status"] == "SKIPPED" and found["NIFTY"]["note"] == "Learned: Option spreads (India): skip trades that bet on a fall"
     assert found["OTHER"]["status"] == "WAITING"
 
 

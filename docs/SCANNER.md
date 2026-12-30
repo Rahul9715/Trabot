@@ -12,7 +12,8 @@ broker client, and the real-money switches in the Stocks tab don't affect it.
 | Held for days, India | Every NSE stock that trades ₹5 crore a day and costs ₹20 or more, about 1,000 | 20-day high on heavy volume, or a sharp dip in an uptrend. Held for up to 15 sessions. | List only |
 | Held for days, US | The 1,000 most traded US stocks that Upstox offers | The same two rules | List only |
 | Reviewed monthly, India | The 200 most traded NSE stocks | Twelve-month momentum. Holds the best 5, and keeps a stock while it ranks in the top 20. | Allowed |
-| Options, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Nifty only. The rest are listed, because the rule was only tested on Nifty |
+| Option spreads, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Nifty only. The rest are listed, because the rule was only tested on Nifty |
+| Options bought for the day, India | Nifty | One option when Nifty breaks through the strike with the most open contracts. Sold by 15:10 | List only until you allow it or use the ₹30,000 setup |
 
 Paper trading as a whole starts switched off. Turn it on in the tab.
 
@@ -46,10 +47,12 @@ It uses the same read-only keys as the stock desk: `UPSTOX_ANALYTICS_TOKEN`, and
    |---|---|
    | Intraday | 2 times the planned loss |
    | Held for days, and monthly | 5 times the planned loss. With the monthly stop of 20%, that is double the purchase price |
-   | Options | 60% of the spread's largest possible profit |
+   | Option spreads | 60% of the spread's largest possible profit |
+   | Options bought for the day | Nifty reaches the next strike with the most open contracts |
 
 Each style has its own ₹50,000 paper account, so their results can be compared. That is more paper money in
-total than the real account would hold.
+total than the real account would hold. The recommended setup for the first trades uses ₹30,000 in total instead: ₹20,000
+for bought Nifty options and ₹10,000 for Indian stocks in the Stocks tab.
 
 ### Safety
 - One setup can open at most one trade, enforced by the database.
@@ -150,22 +153,15 @@ To see how much depends on luck, the test below starts with ₹50,000 in every m
 **Intraday:** 119 trades in 99 stocks, September 2023 to February 2024. +0.10R a trade in the first half and
 −0.01R in the second. That is break-even, on too little data to say more. The rule was picked from 12 versions.
 
-**Options:** 220 Nifty spreads, February 2022 to November 2026, closed the afternoon before expiry and with trailing
-stops, as the Scanner trades now. −0.07R a trade in the first half (−₹32,655) and −0.03R in the second (−₹16,306), with
-the live limits of ₹5,000 risk and ₹50,000. That is a small loss on average, so this style is worth watching on paper only.
+**Options:** both styles lost on past prices, about ₹190 a trade on Nifty. See [OPTIONS_REPLAY.md](OPTIONS_REPLAY.md) for every version tried.
 
-| Version | Trades | First half | Second half |
-|---|---|---|---|
-| Held to expiry morning, fixed stop (first version) | 293 | −₹30,274 | +₹13,389 |
-| Held to expiry morning, trailing stop | 303 | −₹50,534 | +₹24,338 |
-| Out the afternoon before, fixed stop | 218 | −₹37,340 | −₹19,544 |
-| **Out the afternoon before, trailing stop (now)** | 220 | −₹32,655 | −₹16,306 |
+| Style | To June 2024 | July 2024 to November 2026 |
+|---|---|---|
+| Debit spread with the trend, ₹5,000 risk | −₹31,815, 122 trades | −₹12,493, 109 trades |
+| Bought for the day, ₹3,000 risk | −₹33,575, 113 trades | −₹10,552, 118 trades |
 
-Leaving early avoids the jumps of expiry day and trades that can't be closed. It didn't make more money. The rule was set
-before this comparison and wasn't tuned. The data only has the nearest expiry, so days when the Scanner would take the
-next week's options are left out. The entry rule was picked from about 24 versions. The
-data has no bid or ask, so half a percent either side was assumed. Narrower spreads that risk less money did
-clearly worse, because fees are fixed. Stock options were not tested, as no free data was found.
+Earlier results published here for the spread left out the minutes when one of its strikes was missing from the data, so they were
+too good for some versions. Narrower spreads that risk less money did clearly worse, because fees are fixed.
 
 Dividends aren't included on either side. Nothing here predicts future results.
 

@@ -125,7 +125,7 @@ update() {
     die "The backup before updating failed, so nothing was changed."; }
   if "$0" _apply "$branch" "$after"; then
     rm -f "$failed"
-    echo "Installed ${after:0:7}. Start the bot again from the dashboard."; return
+    echo "Installed ${after:0:7}. Trading stays as it was: on, off or halted."; return
   fi
   echo "$after" > "$failed"
   say "The new version failed, so going back to the previous one"

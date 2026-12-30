@@ -1,15 +1,14 @@
-"""Buying one Nifty option for the day: levels, entry, targets, stops, limits and the first trades' setup."""
+"""Buying one Nifty option for the day: levels, entry, targets, stops, limits and the ₹30,000 setup."""
 import json
 import sqlite3
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app import history, main
-from app.scanner import api, costs, rules
+from app import history
+from app.scanner import costs, rules
 from app.scanner.engine import TRAINED
 from app.scanner.settings import FIRST_STOCK_TRADES, FIRST_TRADES, LABELS, OPTION_DAY, STYLES, ScannerSettings
-from app.stocks import api as stocks_api, lessons
+from app.stocks import lessons
 from app.stocks.settings import DeskSettings
 from tests.test_scanner import World, chain, show_chain, world  # noqa: F401
 
@@ -188,17 +187,6 @@ def test_first_trades_add_up_to_30000_and_pass_every_rule():
     s, d = ScannerSettings().patched(FIRST_TRADES), DeskSettings().patched(FIRST_STOCK_TRADES)
     assert s.capital + sum(m.capital for m in (d.IN, d.US) if m.enabled) == 30_000
     assert [x for x in STYLES if s.style(x).trade] == [OPTION_DAY]
-
-
-def test_the_button_changes_both_tabs_and_turns_nothing_on(world, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(api, "_scanner", world.scanner)
-    client = TestClient(main.app)
-    before = stocks_api.desk().is_on
-    assert client.post("/api/scanner/first-trades", json={}).status_code == 200
-    seen = client.get("/api/scanner/overview").json()
-    assert seen["settings"]["capital"] == 20_000 and not seen["on"]
-    s = stocks_api.desk().settings
-    assert (s.IN.capital, s.US.enabled, stocks_api.desk().is_on) == (10_000, False, before)
 
 
 def test_settings_saved_before_this_style_still_load():
