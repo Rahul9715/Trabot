@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from app import history
+from app import decisions, history
 from app.scanner import costs, rules
 from app.scanner.engine import TRAINED
 from app.scanner.settings import FIRST_STOCK_TRADES, FIRST_TRADES, LABELS, OPTION_DAY, STYLES, ScannerSettings
@@ -197,7 +197,7 @@ def test_settings_saved_before_this_style_still_load():
     for x in ("INTRADAY", "SWING", "SWING_US", "MONTHLY", "OPTIONS"):
         small[x] = {**old[x], "risk_per_trade": 200}
     assert ScannerSettings.model_validate(small).OPTION_DAY.risk_per_trade == 1_500
-    assert ScannerSettings.model_validate(old).OPTION_DAY.trade is False
+    assert ScannerSettings.model_validate(old).OPTION_DAY.trade is True  # paper only
 
 
 # ── records and learning ─────────────────────────────────────────────────────
@@ -240,4 +240,95 @@ def test_history_describes_one_and_two_legs(world):  # noqa: F811
     option(world, t, 100)
     world.cycle("2027-02-01T11:00:00+05:30")
     row = history._scanned(world.trades(id=t["id"])[0])
+    seen, = decisions._setups(world.scanner, OPTION_DAY, "2027-01-01")
+    assert seen["status"] == "DONE" and seen["share"] == seen["actual"] < 0 and seen["leave"].startswith("Stop hit")
     assert row["trade"] == "Bought 25700 CE, 65 units" and row["desk"] == LABELS[OPTION_DAY]
+
+
+# ── options that weren't bought, followed on live prices ─────────────────────
+def shadows(world, style=OPTION_DAY):  # noqa: F811
+    return world.scanner.store.all("SELECT * FROM shadow_trades WHERE style=?", style)
+
+
+@pytest.mark.parametrize("why", ["limit", "list only", "off", "learned"])
+def test_a_skipped_option_is_followed_by_the_same_rules(world, why):  # noqa: F811
+    ready(world, **{"limit": {OPTION_DAY: {"risk_per_trade": 1_500}}, "list only": {OPTION_DAY: {"trade": False}}}.get(why, {}))
+    if why == "off":
+        world.scanner.switch(False)
+    if why == "learned":
+        world.scanner.store.put("lessons", {f"{OPTION_DAY}:LATE": {"status": "USED", "since": "2027-01-01", "evidence": {}}})
+    assert not broken(world, "2027-02-01T12:30:00+05:30")
+    world.cycle("2027-02-01T12:30:15+05:30")
+    t, = shadows(world)
+    assert t["entry"] > 0 and t["goal"] == 25_850 and world.scanner.account(OPTION_DAY)["pnl"] == 0
+    option(world, t, 240)
+    world.feeds["IN"].live[NIFTY]["price"] = 25_851.0
+    world.cycle("2027-02-01T13:00:00+05:30")
+    t, = shadows(world)
+    assert t["exit_reason"].startswith("Target") and t["exit"] == 240 and t["pnl"] > 0
+    assert world.scanner.account(OPTION_DAY)["pnl"] == 0 and not world.trades()
+    world.cycle("2027-02-01T17:00:00+05:30")
+    row, = decisions._setups(world.scanner, OPTION_DAY, "2027-01-01")
+    assert row["status"] == "DONE" and row["share"] == pytest.approx(t["pnl"] / (t["entry"] * 65)) and row["leave"].startswith("Target")
+    assert row["reason"] in ("COST", "LISTED", "OFF", "LESSON") and row["actual"] is None
+
+
+def test_a_bought_option_is_not_followed_twice(world):  # noqa: F811
+    assert broken(ready(world))
+    world.cycle("2027-02-01T10:01:00+05:30")
+    assert not shadows(world)
+
+
+def test_a_followed_option_raises_no_alert_and_teaches(world, monkeypatch):  # noqa: F811
+    ready(world, **{OPTION_DAY: {"trade": False}})
+    broken(world)
+    t, = shadows(world)
+    key = json.loads(t["legs"])[0]["key"]
+    world.feeds["IN"].live[key].update(bid=None)
+    world.cycle("2027-02-01T10:30:00+05:30")
+    assert not any(code.startswith("unprotected") for code in world.alerts())
+    option(world, t, 50)
+    world.cycle("2027-02-01T11:00:00+05:30")
+    got = {}
+    monkeypatch.setattr(lessons, "learn", lambda old, seen, today, keys: got.update(seen=seen) or (dict(old), []))
+    world.scanner._learn(world.now.date())
+    x, = [s for s in got["seen"] if s.strategy == OPTION_DAY]
+    assert x.result < -1
+
+
+def test_spreads_over_the_limits_and_listed_ones_are_followed_too(world):  # noqa: F811
+    world.cycle(times=3)  # the evening's scan
+    world.scanner.update_settings({"MONTHLY": {"trade": False}, "INTRADAY": {"trade": False}, "OPTIONS": {"risk_per_trade": 200}})
+    world.scanner.switch(True)
+    feed = world.feeds["IN"]
+    rows, spot = chain(25_600), feed.history["S01"][-1].close
+    listed = chain(spot, step=2.0, half=0.05)
+    for r in listed:
+        for kind in ("CE", "PE"):
+            r[kind]["key"] = "NSE_FO|S" + r[kind]["key"][7:]
+    feed.chains = {NIFTY: (25_600, rows), "NSE_EQ|S01": (spot, listed)}
+    show_chain(feed, rows)
+    show_chain(feed, listed)
+    world.cycle("2027-02-01T09:31:00+05:30", times=2)
+    x = world.setups("OPTIONS")
+    assert x["NIFTY"]["status"] == "SKIPPED" and "over the ₹200 limit" in x["NIFTY"]["note"] and not world.trades()
+    followed = {t["symbol"]: t for t in shadows(world, "OPTIONS")}
+    assert "NIFTY" in followed and len(json.loads(followed["NIFTY"]["legs"])) == 2
+    world.cycle("2027-02-08T15:10:00+05:30")
+    assert all(t["closed_at"] for t in shadows(world, "OPTIONS") if t["symbol"] == "NIFTY")
+
+
+def test_followed_extras_cant_hold_up_or_stop_the_others(world):  # noqa: F811
+    from app.stocks.data import DataError
+    s, day = world.scanner, "2027-02-01"
+    with s.store.tx() as c:
+        for n in range(8):
+            s._list(c, "OPTIONS", "IN", f"X{n}", "k", rules.Signal("TREND_SPREAD", 1, 100.0, 0.0, 9.0 - n, "why"), world.now.date().replace(month=2, day=1), n == 9, "Listed only")
+    asked = []
+
+    def price(x):
+        asked.append(x["symbol"])
+        raise DataError("no answer")
+    for _ in range(12):
+        s._shadow("OPTIONS", day, 3, price)
+    assert asked[:8] == [f"X{n}" for n in range(8)] and len(asked) == 24  # each three times, in turns

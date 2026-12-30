@@ -356,7 +356,7 @@ def test_the_tab_counts_taken_and_skipped_trades(world, monkeypatch):  # noqa: F
 def test_the_tab_shows_scanner_setups_and_says_when_results_cant_be_known(scan_world, world, monkeypatch):  # noqa: F811
     scanned(scan_world)
     v = view(monkeypatch, world.desk, scan_world.scanner, source="OPTIONS")
-    assert v["total"] and not v["followed"] and v["lessons"]["checked"] == 1 and all(r["status"] is None for r in v["rows"])
+    assert v["total"] and v["lessons"]["checked"] == 1 and all(r["status"] is None for r in v["rows"])
     assert {r["code"] for r in v["reasons"]} <= set(decisions.REASONS)
     with pytest.raises(decisions.HTTPException):
         view(monkeypatch, world.desk, source="NOPE")

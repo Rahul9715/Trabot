@@ -10,8 +10,9 @@
 - The Options tab uses plain words, starts at one lot and a 40% chance of profit, and keeps your last numbers.
 
 ## Unreleased: options bought for the day, a ₹30,000 setup, and a replay of past option sessions
-- New Scanner style, on paper only: it buys one Nifty option when the index breaks through the strike with the most open contracts and sellers there are leaving. Target: the next such strike. Stop: back behind the level, or 25% below the option's highest price. Always sold by 3:10 PM, never bought on expiry day. It starts as list only.
+- New Scanner style, on paper only: it buys one Nifty option when the index breaks through the strike with the most open contracts and sellers there are leaving. Target: the next such strike. Stop: back behind the level, or 25% below the option's highest price. Always sold by 3:10 PM, never bought on expiry day. It is on by default, and trades once the Scanner's paper trading is on.
 - **It lost money on past prices**, like every other way of trading options that was tried. `docs/OPTIONS_REPLAY.md` has the results, how large traders set targets and stops, and which data is free.
+- **Skipped options now get a result:** Trabot follows them on live prices by the same rules, and the Decisions tab shows what each would have made. Before, they never had one.
 - Recommended limits for the first paper trades with ₹30,000 in total: ₹20,000 for bought options and ₹10,000 for Indian stocks.
 - `scripts/options_replay.py` replays 1,197 Nifty and 861 Sensex sessions. What it learned counts as the first of the two tests a lesson needs.
 - Fixed: the published results for the option spread left out minutes with missing prices. They are replaced. The Scanner tab now says the spread lost money.

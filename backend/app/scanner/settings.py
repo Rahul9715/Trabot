@@ -41,8 +41,8 @@ class ScannerSettings(BaseModel):
     # One Nifty spread can lose about this much. Narrower spreads did clearly worse, because fees are fixed.
     OPTIONS: StyleSettings = StyleSettings(trade=True, risk_per_trade=5_000, max_positions=1, max_entries_per_day=1)
 
-    # One Nifty option at a time, never overnight. Off until you choose it: it lost money on past prices.
-    OPTION_DAY: StyleSettings = StyleSettings(trade=False, risk_per_trade=3_000, max_positions=1, max_entries_per_day=1)
+    # One Nifty option at a time, never overnight. On paper to collect results: it lost money on past prices.
+    OPTION_DAY: StyleSettings = StyleSettings(trade=True, risk_per_trade=3_000, max_positions=1, max_entries_per_day=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -50,7 +50,7 @@ class ScannerSettings(BaseModel):
         """Settings saved before OPTION_DAY existed may have too little capital for its usual risk."""
         if isinstance(data, dict) and OPTION_DAY not in data and isinstance(data.get("capital"), (int, float)):
             most = max(100.0, MAX_RISK_SHARE[OPTION_DAY] * data["capital"])
-            data = {**data, OPTION_DAY: StyleSettings(trade=False, risk_per_trade=min(3_000, most), max_positions=1, max_entries_per_day=1)}
+            data = {**data, OPTION_DAY: StyleSettings(trade=True, risk_per_trade=min(3_000, most), max_positions=1, max_entries_per_day=1)}
         return data
 
     @model_validator(mode="after")
