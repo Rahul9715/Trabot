@@ -12,7 +12,7 @@ from . import auth, keeper, llm, searxng
 from .security import SecurityMiddleware
 from .config import AI_WEB_SEARCH_ENABLED
 from .audit import init_audit, record_event, list_events, verify_chain
-from . import decisions, history
+from . import decisions, history, setups
 from .scanner import api as scanner_api
 from .stocks import api as stocks_api
 
@@ -38,6 +38,7 @@ app.include_router(stocks_api.router)
 app.include_router(scanner_api.router)
 app.include_router(decisions.router)
 app.include_router(history.router)
+app.include_router(setups.router)
 upstox = UpstoxClient()
 oauth_states: dict[str, tuple[float, str]] = {}   # state -> (expiry, session that asked)
 
@@ -57,7 +58,7 @@ def works_without_audit(method: str, path: str) -> bool:
         method == "POST" and path.startswith(("/api/stocks/positions/", "/api/scanner/trades/")) and path.endswith("/close"))
 
 _AUDIT_SKIP_GET = {"/api/status", "/api/market/latest", "/api/intelligence/latest", "/api/stocks/overview",
-                   "/api/stocks/score", "/api/scanner/overview", "/api/decisions", "/api/decisions/latest", "/api/history"}
+                   "/api/stocks/score", "/api/scanner/overview", "/api/decisions", "/api/decisions/latest", "/api/history", "/api/setups"}
 @app.middleware("http")
 async def audit_api_requests(request, call_next):
     path = request.url.path
@@ -239,7 +240,7 @@ class OptionsRequest(StrictModel):
     max_risk: float | None = Field(default=None, gt=0)  # ₹ per structure; default = the Scanner's options limit
     min_oi: int = 1000
     max_spread_pct: float = 6.0
-    min_pop: float = Field(default=0.30, ge=0, le=1)
+    min_pop: float = Field(default=0.40, ge=0, le=1)
     lot_size: int | None = None
     chain: list[dict] | None = None      # optional manual chain (testing / offline)
     spot: float | None = None
@@ -250,6 +251,8 @@ async def options_analyze(req: OptionsRequest):
     """Rank defined-risk options structures for a view. Analysis only — never places orders."""
     from . import options as opt
     from .upstox import INDEX_KEYS, option_chain, option_expiries
+    if req.chain is None:
+        setups.remember_analyser(req.lots, req.max_risk, req.min_pop)
     chain, spot, lot, dte, expiry = req.chain, req.spot, req.lot_size, req.dte_days, req.expiry
     if chain is None:
         try:

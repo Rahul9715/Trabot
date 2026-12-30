@@ -16,7 +16,7 @@ const EVIDENCE={
   MONTHLY:'With the fixed stop and target it uses now, it made 26% from Nov 2022 to Dec 2026, while a Nifty 50 fund made 46%. No proven edge. Its stop stays 20% below the purchase price, because a trailing stop did worse.',
   OPTIONS:'About break-even on Nifty from 2022 to 2026, with large swings. Not tested on stock options.',
 };
-const FIELDS=[['risk_per_trade','Risk per trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
+const FIELDS=[['risk_per_trade','Most you plan to lose on one trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
 
 function what(t){
   if(!t.legs) return `${t.direction>0?'Bought':'Sold short'} ${t.qty}`;
@@ -139,7 +139,13 @@ function SplitForm({t,act,busy}){
 
 export function ScannerLimits({d,send,busy}){
   const form=useEdits(d.settings);
-  const field=(style,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
+  const capital=Number(form.get(null,'capital')),fall=Number(form.get(null,'max_drawdown'));
+  const problem=(style,k)=>{
+    const v=Number(form.get(style,k)),share=k==='risk_per_trade'?d.max_risk_share[style]:k==='max_drawdown'?0.3:null;
+    if(share&&v>share*capital) return `Too high for this capital. Enter ₹${Math.floor(share*capital).toLocaleString('en-IN')} or less (${share*100}%).`;
+    return k==='daily_loss_limit'&&v>fall?'This can’t be more than the fall that stops a style.':null;
+  };
+  const field=(style,k,label,step,help)=><NumberField key={k} problem={problem(style,k)} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
   return <section className="panel">
     <div className="panel-title"><span>Scanner limits</span></div>
     <p className="muted">Each style has its own paper account, so you can compare them fairly.</p>
@@ -150,7 +156,7 @@ export function ScannerLimits({d,send,busy}){
     </div>
     <div className="scan-styles">{d.styles.map(({id,label})=>{
       const over=Number(form.get(id,'risk_per_trade'))>Number(form.get(null,'daily_loss_limit'));
-      const help=[id==='OPTIONS'&&'One Nifty spread can lose about ₹5,000, so a smaller amount finds few or no trades.',over&&'One full loss passes the daily limit, so this style then stops for the day.'].filter(Boolean).join(' ');
+      const help=[id==='OPTIONS'?'For an option spread this is the whole price paid, because all of it can be lost.':'The loss if the stop is hit, not the money used in the trade.',id==='OPTIONS'&&'One Nifty spread can lose about ₹5,000, so a smaller amount finds few or no trades.',over&&'One full loss passes the daily limit, so this style then stops for the day.'].filter(Boolean).join(' ');
       return <fieldset key={id} className="stock-fieldset"><legend>{label}</legend>
       <label className="toggle-row"><input type="checkbox" checked={form.get(id,'trade')} onChange={e=>form.set(id,'trade',e.target.checked)}/> <span>Paper trade these setups</span></label>
       {FIELDS.map(([k,name,step])=>field(id,k,name,step,k==='risk_per_trade'?help:null))}

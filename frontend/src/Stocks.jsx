@@ -9,8 +9,9 @@ const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',mon
 const CUR={IN:'INR',US:'USD'};
 const STATUS={PROPOSED:'Needs your approval',APPROVED:'Approved, waiting for the open',SENT:'Sent to Upstox',FILLED:'Bought',REJECTED:'Not taken',EXPIRED:'Expired',CANCELLED:'Cancelled'};
 const rs=n=>'₹'+Number(n).toLocaleString('en-IN');
+const RISK='The loss if the stop is hit, not the money used. With ₹500 here and a stop 5% below the price, a trade uses about ₹10,000.';
 const FIELDS=[
-  ['capital','Capital (₹)',1000],['risk_per_trade','Risk per trade (₹, before costs)',50],['daily_loss_limit','Daily loss limit (₹)',50],
+  ['capital','Capital (₹)',1000],['risk_per_trade','Most you plan to lose on one trade (₹, before costs)',50],['daily_loss_limit','Daily loss limit (₹)',50],
   ['max_positions','Max open positions',1],['max_entries_per_day','Max new trades per day',1],
 ];
 
@@ -276,7 +277,11 @@ export function SettingsPanel(props){
 
 function SettingsForm({d,codes,send,busy}){
   const form=useEdits(d.settings),real=d.mode==='LIVE';
-  const field=(code,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(code,k)} onChange={v=>form.set(code,k,v)} help={help}/>;
+  const field=(code,k,label,step,help)=><NumberField key={k} problem={code&&problem(code,k)} label={label} step={step} value={form.get(code,k)} onChange={v=>form.set(code,k,v)} help={help}/>;
+  const problem=(c,k)=>{
+    const v=Number(form.get(c,k)),share={risk_per_trade:0.05,daily_loss_limit:0.2}[k],most=share*Number(form.get(c,'capital'));
+    return share&&v>most?`Too high for this capital. Enter ${rs(Math.floor(most))} or less (${share*100}%).`:null;
+  };
   const list=v=>Array.isArray(v)?v.join(' '):v;
   const save=edits=>send(Object.fromEntries(Object.entries(edits).map(([k,v])=>[k,typeof v?.symbols==='string'?{...v,symbols:v.symbols.split(/[\s,]+/).filter(Boolean)}:v])));
   return <section className="panel">
@@ -287,7 +292,7 @@ function SettingsForm({d,codes,send,busy}){
     </div>
     <div className="stock-markets">{codes.map(c=>{const overOrder=real&&Number(form.get(c,'capital'))/Number(form.get(c,'max_positions'))>d.live.max_order_inr;return <fieldset key={c} className="stock-fieldset"><legend>{c==='IN'?'India':'United States'}</legend>
       <label className="toggle-row"><input type="checkbox" checked={form.get(c,'enabled')} onChange={e=>form.set(c,'enabled',e.target.checked)}/> <span>Look for new trades here</span></label>
-      {FIELDS.map(([k,label,step])=>field(c,k,label,step,k==='max_positions'&&overOrder?`The server allows at most ${rs(d.live.max_order_inr)} in one real order, so each trade stays below that.`:null))}
+      {FIELDS.map(([k,label,step])=>field(c,k,label,step,k==='risk_per_trade'?RISK:k==='max_positions'&&overOrder?`The server allows at most ${rs(d.live.max_order_inr)} in one real order, so each trade stays below that.`:null))}
       <div className="config-field"><label>Strategy<select className="mode-select" value={form.get(c,'strategy')} onChange={e=>form.set(c,'strategy',e.target.value)}>
         {Object.entries(d.strategies).filter(([k])=>k!=='NIFTY50'||(c==='IN'&&!real)).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>
       <div className="config-field"><label>Stocks to check<select className="mode-select" value={form.get(c,'universe')} onChange={e=>form.set(c,'universe',e.target.value)}>

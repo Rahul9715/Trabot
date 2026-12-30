@@ -4,6 +4,7 @@ import {StopLossPanel} from './StopLoss.jsx';
 import {ResearchPanels} from './Research.jsx';
 import {History} from './History.jsx';
 import {Health} from './Health.jsx';
+import {Setups} from './Setups.jsx';
 import {Considered} from './Considered.jsx';
 import {LivePanel,SettingsPanel,StockControls,useStockActions} from './Stocks.jsx';
 import {ScannerControls,ScannerLimits,useScannerActions} from './Scanner.jsx';
@@ -138,6 +139,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
       <ScannerBook d={raw.scan} call={call} load={reload}/>
 
       <h2 className="group-title" id="limits">Limits</h2>
+      <Setups call={call} reload={reload} styles={raw.scan.styles} watch={JSON.stringify([raw.books.at(-1).settings,raw.scan.settings])}/>
       {raw.books.map(b=><div key={b.mode} id={'limits-stocks'+b.mode}><StockLimits d={b} call={call} load={reload}/></div>)}
       <StopLossPanel books={status.stop_losses} call={call} refresh={reload}/>
       <div id="limits-scanner"><ScannerBookLimits d={raw.scan} call={call} load={reload}/></div>
