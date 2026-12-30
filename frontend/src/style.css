@@ -168,3 +168,13 @@ table{font-variant-numeric:tabular-nums}tbody tr:hover{background:var(--surface-
 .result-bar i{height:12px;min-width:2px}.result-bar .left i{background:var(--loss);border-radius:4px 0 0 4px}.result-bar .right i{background:var(--taken);border-radius:0 4px 4px 0}.result-bar span{padding-left:8px}
 
 .save-bar{display:grid;gap:10px;margin-top:16px}.save-bar .notice,.save-bar .error{margin:0}.config-field .small{color:var(--muted)}
+
+.group-title{font-size:18px;margin:26px 0 12px}
+.jump{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}[id]{scroll-margin-top:70px}
+.health{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px 22px}
+.health li{display:flex;gap:10px;align-items:flex-start}.health i{flex:none;width:12px;height:12px;border-radius:50%;margin-top:4px;background:var(--dot)}
+.health-word{font-size:11px;font-weight:700;color:var(--dot-text)}
+.health-good{--dot:#22a45d;--dot-text:#80e0a9}.health-wait{--dot:#7b8aa3;--dot-text:#a9b6cb}.health-warn{--dot:#f0a020;--dot-text:#ffc96b}.health-bad{--dot:#e5484d;--dot-text:#ff9ea5}
+:root[data-theme="light"] .health-good{--dot-text:#17643a}:root[data-theme="light"] .health-wait{--dot-text:#5d6b80}:root[data-theme="light"] .health-warn{--dot-text:#805400}:root[data-theme="light"] .health-bad{--dot-text:#9b1c2a}
+.pill[class*="health-"]{border-color:var(--dot);color:var(--dot-text)}
+#considered .panel-title{flex-wrap:wrap}#considered .actions{flex-wrap:wrap}#considered .mode-select{min-width:0}#considered td .pill{display:inline-block}

@@ -24,36 +24,26 @@ function what(t){
   return `Bought ${a.strike} ${a.kind}, sold ${b.strike} ${b.kind}, ${t.qty} units, expiry ${t.expiry}`;
 }
 
-export function ScannerTab({call}){
-  const [d,setD]=useState(null);
-  const [err,setErr]=useState('');
-  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
-  const [note,setNote]=useState('');
+// What the buttons and the limits form do. Shared by the Scanner tab and the Dashboard.
+export function useScannerActions(call,load){
   const [busy,setBusy]=useState(false);
-  const [pick,setPick]=useState('MONTHLY');
-  const load=useCallback(async()=>{
-    try{setD(await call('/api/scanner/overview'));setLost('');}catch(e){setLost(e.message);}
-  },[]);
-  useEffect(()=>{load();const t=setInterval(load,5000);return()=>clearInterval(t)},[load]);
+  const [err,setErr]=useState('');
+  const [note,setNote]=useState('');
   async function act(path,body,done,method='POST'){
     setBusy(true);setErr('');setNote('');
     try{await call('/api/scanner'+path,method,body??{});setNote(done);await load();}
     catch(e){setErr(e.message);}finally{setBusy(false)}
   }
-  if(!d) return <section className="panel">{lost?<div className="error">{lost}</div>:<p className="muted">Loading the scanner…</p>}</section>;
+  const sendSettings=async changes=>{await call('/api/scanner/settings','PATCH',changes);await load()};
+  return {busy,err,note,act,sendSettings};
+}
 
-  const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
+export function ScannerControls({d,act,busy,children}){
   const stopped=d.halted||d.styles.some(s=>s.stopped);
-  const chosen=d.styles.find(s=>s.id===pick);
-  return <>
-    {lost&&<div className="error" role="alert">This page couldn't be refreshed: {lost}</div>}
-    {err&&<div className="error" role="alert">{err}</div>}
-    {note&&<div className="notice" role="status">{note}</div>}
-
-    <section className="panel">
+  return <section className="panel">
       <div className="control-row">
         <div>
-          <b>Paper trading is {d.halted?'halted':d.on?'on':'off'}</b> <span className="pill green">Paper money only</span>
+          <b>Scanner is {d.halted?'halted':d.on?'on':'off'}</b> <span className="pill green">Paper money only</span>
           <p className="muted">{d.halted?d.halted+'. Open trades are still protected by their stops.'
             :d.on?'It enters and exits paper trades by itself, within the limits below.'
             :'The scanner still lists setups. No new trades are opened.'}</p>
@@ -64,13 +54,36 @@ export function ScannerTab({call}){
           {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Halted. No new trades will be opened.')}>Halt now</button>}
         </div>
       </div>
+      {children}
+  </section>;
+}
+
+export function ScannerTab({call}){
+  const [d,setD]=useState(null);
+  const [lost,setLost]=useState(''); // a failed refresh, which the next good one clears
+  const [pick,setPick]=useState('MONTHLY');
+  const load=useCallback(async()=>{
+    try{setD(await call('/api/scanner/overview'));setLost('');}catch(e){setLost(e.message);}
+  },[]);
+  useEffect(()=>{load();const t=setInterval(load,5000);return()=>clearInterval(t)},[load]);
+  const {busy,err,note,act,sendSettings}=useScannerActions(call,load);
+  if(!d) return <section className="panel">{lost?<div className="error">{lost}</div>:<p className="muted">Loading the scanner…</p>}</section>;
+
+  const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
+  const chosen=d.styles.find(s=>s.id===pick);
+  return <>
+    {lost&&<div className="error" role="alert">This page couldn't be refreshed: {lost}</div>}
+    {err&&<div className="error" role="alert">{err}</div>}
+    {note&&<div className="notice" role="status">{note}</div>}
+
+    <ScannerControls d={d} act={act} busy={busy}>
       {d.markets.map(m=><p key={m.code} className="muted small"><b>{m.code==='IN'?'India':'US'}</b> ({m.is_open?'open':'closed'}): {m.scan
         ?`${m.scan.day}: ${m.scan.checked} of ${m.scan.total} instruments read${m.scan.finished_at?'':' so far'}. The ${m.scan.liquid} most traded of ${m.scan.listed} listed stocks${m.scan.underlyings?`, and all ${m.scan.underlyings} option underlyings`:''}.`
         :'No scan yet. It runs 30 minutes after the market closes.'}</p>)}
       {d.range?.note&&<p className="muted small">Intraday, {d.range.day}: {d.range.note}.</p>}
       {d.alerts.length>0&&<ul className="stock-alerts">{d.alerts.map(a=><li key={a.market+a.code} className={a.level==='ERROR'?'bad':''}>
         <b>{a.market==='IN'?'India':'US'}</b> {a.message}</li>)}</ul>}
-    </section>
+    </ScannerControls>
 
     <div className="scan-styles">{d.styles.map(s=><section className="panel" key={s.id}>
       <div className="panel-title"><span>{s.label}</span></div>
@@ -112,7 +125,7 @@ export function ScannerTab({call}){
         <td>{money(t.entry,c)}</td><td>{money(t.exit,c)}</td><td className={tone(t.pnl)}>{rupees(t.pnl)}</td><td>{t.exit_reason}</td><td>{when(t.closed_at)}</td></tr>})}</tbody></table></div>}
     </section>
 
-    <Limits d={d} busy={busy} send={async changes=>{await call('/api/scanner/settings','PATCH',changes);await load()}}/>
+    <ScannerLimits d={d} busy={busy} send={sendSettings}/>
     <section className="panel"><div className="panel-title"><span>Not available to you</span></div><ul className="small">{d.not_offered.map(x=><li key={x}>{x}</li>)}</ul></section>
   </>;
 }
@@ -124,11 +137,11 @@ function SplitForm({t,act,busy}){
     <button disabled={busy||!(Number(ratio)>0)} onClick={()=>act(`/trades/${t.id}/split`,{ratio:Number(ratio)},`${t.symbol} is active again.`)}>Confirm</button></div>;
 }
 
-function Limits({d,send,busy}){
+export function ScannerLimits({d,send,busy}){
   const form=useEdits(d.settings);
   const field=(style,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
   return <section className="panel">
-    <div className="panel-title"><span>Limits</span></div>
+    <div className="panel-title"><span>Scanner limits</span></div>
     <p className="muted">Each style has its own paper account, so you can compare them fairly.</p>
     <div className="config-grid">
       {field(null,'capital','Paper capital for each style (₹)',1000)}

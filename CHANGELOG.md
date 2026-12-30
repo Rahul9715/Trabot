@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased: controls, statuses, past trades and considered trades on the Dashboard
+- The Dashboard again has the controls for trading: paper or real money, approval or automatic mode, turn on or off, halt and clear, capital, risk per trade, trades per day, trades open at once, daily loss limit, the overall fall that halts everything, stop-losses and the Scanner's limits. They are the same settings as in the Stocks and Scanner tabs, and the engine enforces them.
+- System status: green, amber or red for trading, price feeds, stop-losses, loss limits, news and open problems.
+- Past trades includes the trades of the removed Dashboard engine, read from the audit ledger.
+- Trades considered lists every potential trade, traded or not, with the reason. An empty list says why it is empty.
+- Fixed: the Stocks result included changes in the dollar rate on the US money, so it could show a profit without any trade. The two are now separate, and the limit on the overall fall counts trading only.
+- Fixed: after the kill switch, the page had no button to clear the halt of the real-money book.
+
 ## Unreleased: the dashboard shows when it is out of date
 - After an update, the browser could keep showing the old dashboard, with buttons that no longer worked and "Backend not reachable". The server now tells browsers to check for a newer page each time.
 - A page left open through an update shows a message with a button that loads the new version.

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import timedelta
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
+from . import legacy
 from .scanner import api as scanner_api
 from .scanner.settings import INTRADAY, LABELS, MARKET_OF, OPTIONS, STYLES
 from .stocks import api as stocks_api, lessons
@@ -129,6 +131,31 @@ def _lessons(state: dict, log: list, keys: list[str], through: str | None = None
 
 
 FIELDS = ("id", "symbol", "rule", "session_day", "reason", "note", "why", "status", "share", "risked", "leave", "closed", "actual")
+
+
+@router.get("/latest")
+def latest(show: Literal["ALL", "TRADED", "NOT_TRADED"] = "ALL", limit: int = Query(20, ge=1, le=500)):
+    """The newest potential trades of every list together, with what was decided and why. For the Dashboard."""
+    paper, live, rows = stocks_api.desk(), stocks_api.live_desk(), []
+    since = (MARKETS["IN"].local_date(paper.clock()) - timedelta(days=366)).isoformat()
+    for code in MARKETS:
+        rows += [{**r, "source": f"Stocks, {'US' if code == 'US' else 'India'}", "real": False} for r in _stocks(paper, code, since)]
+        rows += [{**r, "source": f"Stocks, {'US' if code == 'US' else 'India'}", "real": True} for r in _stocks(live, code, since)]
+    for style in STYLES:
+        rows += [{**r, "source": LABELS[style], "real": False} for r in _setups(scanner_api.scanner(), style, since)]
+    for r in rows:
+        r["reason_label"] = REASONS[r["reason"]]
+    rows += [{**r, "real": False} for r in legacy.considered()]
+    traded = sum(r["reason"] == TAKEN for r in rows)
+    waiting = sum(r["reason"] == PENDING for r in rows)
+    if show != "ALL":
+        rows = [r for r in rows if (r["reason"] == TAKEN) == (show == "TRADED") and r["reason"] != PENDING]
+    rank = {TAKEN: 3, PENDING: 2, "LISTED": 0}  # the ones that are only listed are many, so they come last each day
+    rows.sort(key=lambda r: (r["session_day"], rank.get(r["reason"], 1)), reverse=True)
+    out = {"total": len(rows), "traded": traded, "waiting": waiting, "rows": [
+        {**{k: r[k] for k in ("symbol", "rule", "session_day", "reason", "reason_label", "note", "why", "source", "real")},
+         "id": f"{r['source']}-{r['real']}-{r['id']}"} for r in rows[:limit]]}
+    return out
 
 
 @router.get("")
