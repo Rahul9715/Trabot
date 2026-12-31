@@ -44,8 +44,10 @@ function stops(books){
   return off?['warn',`Off for ${off.book==='LIVE'?'REAL':'paper'} money until ${when(off.off_until)} your time`]:['good','On for the Stocks tab. Scanner trades have their own'];
 }
 function losses(books,scan){
-  const hit=[...books.flatMap(b=>b.markets.filter(m=>m.locked_today).map(m=>`${country(m.code)} stocks${b.mode==='LIVE'?' (real money)':''}`)),...scan.styles.filter(s=>s.locked_today||s.stopped).map(s=>s.label)];
-  return hit.length?['warn',`Reached: ${hit.join(', ')}. No new trades there for now`]:['good','None reached'];
+  const hit=[...books.flatMap(b=>b.markets.filter(m=>m.locked_today).map(m=>`${country(m.code)} stocks${b.mode==='LIVE'?' (real money)':''}`)),...scan.styles.filter(s=>s.locked_today).map(s=>s.label)];
+  const fell=[...books,scan].flatMap(d=>d.alerts).filter(a=>a.code.startsWith('drawdown'));
+  if(hit.length) return ['warn',`Daily limit reached: ${hit.join(', ')}. New trades start again next session`];
+  return fell.length?['warn',fell.map(a=>a.message).join(' ')]:['good','None reached'];
 }
 function login(live){
   return live.login_until?['good',`Good until ${when(live.login_until)} your time`]:['bad','Log in to Upstox, or real trades and their stops can\'t run'];

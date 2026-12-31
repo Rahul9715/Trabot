@@ -74,7 +74,7 @@ The style "Options bought for the day" uses the sellers' levels and Trabot's own
 
 - By year on Nifty: 2022 +₹10,268, 2023 −₹21,621, 2024 −₹7,151, 2025 −₹9,758, 2026 −₹15,865.
 - That is about ₹190 lost a trade, and about one trade a week. The planned loss is around ₹1,800, and the worst trade lost ₹3,010.
-- **Expect it to reach the ₹6,000 limit at some point.** The largest fall in the replay, with no such stop, was ₹76,196.
+- **Expect it to fall past ₹6,000 at some point.** That gives a warning, and paper trading goes on. The largest fall in the replay was ₹76,196.
 - It was chosen because it follows what large traders watch, fits the money and never holds overnight, not because it had the best result.
 
 **What it learned:** the replay is the first of the two tests a lesson has to pass. Breaks after noon did clearly worse on the later trades (65 trades, −0.41 of the planned loss, against +0.06 for the others), so that is noted.
@@ -85,8 +85,8 @@ These are the recommended limits (`FIRST_TRADES` and `FIRST_STOCK_TRADES` in `ba
 
 | | Money | Trades |
 |---|---|---|
-| Scanner | ₹20,000 | One bought Nifty option at a time, one a day, planned loss up to ₹3,000. Stops for the day after −₹3,000. The limit on the overall fall is ₹6,000 |
-| Stocks tab, India | ₹10,000 | The automatic choice, up to ₹500 risk a trade. Halts at −₹3,000. It has been staying in cash |
+| Scanner | ₹20,000 | One bought Nifty option at a time, one a day, planned loss up to ₹3,000. Stops for the day after −₹3,000 and warns at −₹6,000 |
+| Stocks tab, India | ₹10,000 | The automatic choice, up to ₹500 risk a trade. Warns at −₹3,000. It has been staying in cash |
 | All other styles, and US stocks | None | Listed only, or off |
 
 Spreads and option selling don't fit: one lot of a Nifty spread needs about ₹35,000, because of the margin on the sold option.

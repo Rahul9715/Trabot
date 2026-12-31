@@ -15,7 +15,7 @@ broker client, and the real-money switches in the Stocks tab don't affect it.
 | Option spreads, India | Every NSE index and stock with listed options | One-lot debit spread with the 20-day trend | Nifty only. The rest are listed, because the rule was only tested on Nifty |
 | Options bought for the day, India | Nifty | One option when Nifty breaks through the strike with the most open contracts. Sold by 15:10 | Allowed |
 
-Paper trading as a whole starts switched off. Turn it on in the tab.
+Paper trading starts by itself. If you turn it off or halt it, it stays that way until you turn it on again.
 
 Not offered: US options and futures, which Indian residents can't trade through the remittance route, and US
 intraday trades, where costs and next-day settlement rule them out at this account size.
@@ -68,7 +68,7 @@ for bought Nifty options and ₹10,000 for Indian stocks in the Stocks tab.
 - Close to expiry, an option that nobody bids for and that is worth nothing counts as zero, so the trade can still end.
 - An option trade that can't be sold before expiry is closed at what the options were worth, from the underlying's
   closing price that day. NSE settles on the last half hour's average, so the real amount can differ a little.
-- Each style stops for the day at the daily loss limit, and stops completely at the drawdown limit.
+- Each style stops for the day at the daily loss limit and starts again next session. A larger fall only gives a warning: paper trading and learning go on until you stop them.
   Monthly picks stop at 45% below their best instead, because they fell 30% to 40% in every version tested.
 - The dashboard's emergency kill switch halts the scanner too.
 

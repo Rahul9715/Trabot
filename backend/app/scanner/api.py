@@ -16,7 +16,7 @@ from ..stocks.runner import Runner
 from ..stocks.store import Store
 from .engine import Scanner, ScannerError
 from .feeds import IndiaFeed, UsFeed
-from .settings import LABELS, MARKET_OF, STYLES
+from .settings import LABELS, MARKET_OF, MAX_RISK_SHARE, STYLES
 
 router = APIRouter(prefix="/api/scanner", tags=["scanner"])
 _scanner: Scanner | None = None
@@ -108,12 +108,12 @@ def overview():
         today = MARKETS[code].local_date(s.clock()).isoformat()
         latest = s.store.one("SELECT MAX(session_day) d FROM setups WHERE style=?", name)["d"]
         styles.append({"id": name, "label": LABELS[name], "market": code, **s.account(name),
-                       "stopped": s.store.get(f"stopped:{name}"), "locked_today": s.store.get(f"locked:{name}") == today,
+                       "locked_today": s.store.get(f"locked:{name}") == today,
                        "setups_day": latest,
                        "setups_total": s.store.one("SELECT COUNT(*) n FROM setups WHERE style=? AND session_day=?", name, latest)["n"],
                        "setups": s.store.all("SELECT * FROM setups WHERE style=? AND session_day=? ORDER BY status='TRADED' DESC, "
                                              "status='WAITING' DESC, score DESC LIMIT 25", name, latest)})
-    return {"mode": "PAPER", "on": s.is_on, "halted": s.halted, "settings": s.settings.model_dump(), "styles": styles,
+    return {"mode": "PAPER", "on": s.is_on, "halted": s.halted, "settings": s.settings.model_dump(), "max_risk_share": MAX_RISK_SHARE, "styles": styles,
             "markets": [_market_view(s, c) for c in MARKETS], "range": s.store.get("range"), "walls": s.store.get("walls"), "not_offered": NOT_OFFERED,
             "open": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NULL ORDER BY opened_at"),
             "closed": s.store.all("SELECT * FROM paper_trades WHERE closed_at IS NOT NULL ORDER BY closed_at DESC LIMIT 50"),

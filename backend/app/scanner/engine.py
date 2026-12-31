@@ -138,11 +138,11 @@ class Scanner:
     def halted(self) -> str | None:
         return self.store.get("halt")
 
-    def switch(self, on: bool) -> None:
+    def switch(self, on: bool, by: str = "user") -> None:
         if on:
             if self.halted:
                 raise ScannerError("Paper trading is halted. Clear the halt first.")
-            record_event("SCANNER_TRADING_ON", {"mode": "PAPER"}, actor="user")
+            record_event("SCANNER_TRADING_ON", {"mode": "PAPER"}, actor=by)
         with self.store.tx():
             if on and self.halted:
                 raise ScannerError("Paper trading was halted just now.")
@@ -160,15 +160,10 @@ class Scanner:
             log.exception("The halt is active, but it could not be written to the audit ledger")
 
     def clear_halt(self) -> None:
-        """Clear the halt and any style's drawdown stop. Results are kept, and trading stays off."""
+        """Clear the halt. Results are kept, and trading stays off."""
         record_event("SCANNER_HALT_CLEARED", {"was": self.halted}, actor="user")
         with self.store.tx():
             self.store.put("halt", None)
-            for style in STYLES:
-                if self.store.get(f"stopped:{style}"):
-                    self.store.put(f"stopped:{style}", None)
-                    self.store.put(f"peak:{style}", self.pnl(style))
-                    self.store.clear(MARKET_OF[style], f"drawdown:{style}")
 
     def _open_trade(self, trade_id: str) -> dict:
         t = self.store.one("SELECT * FROM paper_trades WHERE id=? AND closed_at IS NULL", trade_id)
@@ -531,15 +526,11 @@ class Scanner:
             return "Paper trading is off"
         if not cfg.trade:
             return f"{LABELS[style]} is set to list only"
-        if self.store.get(f"stopped:{style}"):
-            return "Stopped at its drawdown limit"
         if self.store.get(f"locked:{style}") == day:
             return "Daily loss limit reached"
-        count = self.store.one("SELECT COALESCE(SUM(closed_at IS NULL),0) held, COALESCE(SUM(opened_day=?),0) today, "
-                               "COALESCE(SUM(closed_at IS NULL AND frozen IS NOT NULL),0) frozen "
+        # A trade that waits for you to confirm a split doesn't hold up the others.
+        count = self.store.one("SELECT COALESCE(SUM(closed_at IS NULL AND frozen IS NULL),0) held, COALESCE(SUM(opened_day=?),0) today "
                                "FROM paper_trades WHERE style=?", day, style)
-        if count["frozen"]:
-            return "Confirm the suspected split first"
         if count["held"] >= cfg.max_positions:
             return "All position slots are in use"
         return "Daily trade limit reached" if count["today"] >= cfg.max_entries_per_day else None
@@ -1006,8 +997,11 @@ class Scanner:
             peak = max(self.store.get(f"peak:{style}", 0.0), a["pnl"])
             self.store.put(f"peak:{style}", peak)
             limit = MONTHLY_MAX_FALL * (cfg.capital + peak) if style == MONTHLY else cfg.max_drawdown
-            if peak - a["pnl"] >= limit and not self.store.get(f"stopped:{style}"):
-                why = f"{LABELS[style]} stopped: it is ₹{peak - a['pnl']:,.0f} below its best result"
-                self.store.put(f"stopped:{style}", why)
-                self.store.alert(market.code, f"drawdown:{style}", why, "ERROR")
-                record_event("SCANNER_DRAWDOWN_STOP", {"style": style, "limit_inr": round(limit, 2)})
+            # A warning only: paper trading and learning go on until you stop them.
+            fell = peak - a["pnl"]
+            if fell < limit:
+                self.store.clear(market.code, f"drawdown:{style}")
+            elif not self.store.one("SELECT 1 FROM alerts WHERE code=? AND level='WARN'", f"drawdown:{style}"):
+                self.store.alert(market.code, f"drawdown:{style}", f"{LABELS[style]}: ₹{fell:,.0f} below its best result, past the "
+                                 f"₹{limit:,.0f} limit. Paper trading goes on.")
+                record_event("SCANNER_DRAWDOWN_WARNING", {"style": style, "limit_inr": round(limit, 2)})

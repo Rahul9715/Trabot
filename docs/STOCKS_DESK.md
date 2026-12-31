@@ -53,7 +53,7 @@ New trades need at least half the watchlist to be above its 200-day average.
 | Daily loss limit | ₹1,000 | ₹1,500 |
 | Open positions | 2 | 1 |
 
-All are editable in the Stocks tab and on the Dashboard. Every new trade stops after a ₹5,000 fall from the best trading result. Changes in the dollar rate don't count towards it, and the Dashboard shows them on their own line. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
+All are editable in the Stocks tab and on the Dashboard. These are the built-in values. The Dashboard's **Reset to defaults** uses the setup for ₹30,000 in total instead, and a new installation starts with it. You can save up to five setups of your own there. After a ₹5,000 fall from the best trading result, real money halts, while paper money only warns and goes on. Changes in the dollar rate don't count towards it, and the Dashboard shows them on their own line. A trade is skipped if its round-trip cost exceeds 25% of the amount at risk. At ₹500 of risk that rule blocked every US trade in the backtest, because the US brokerage minimum is $1 per order. That's why the US default is ₹1,000 and one position.
 
 ### Stop-loss controls (Dashboard tab)
 
@@ -96,7 +96,7 @@ Frankfurter FX ─┘                 │
 
 | Risk | What the desk does |
 |---|---|
-| Crash or restart | Each state change is one database transaction. On start, positions and cash are checked against the fill history, and a mismatch halts the desk |
+| Crash or restart | Each state change is one database transaction. On start, positions and cash are checked against the fill history, and a mismatch halts the desk and shows an alert, on paper too |
 | Same signal traded twice | Unique key per market, stock and signal day |
 | Two copies running | A 90-second lease lets one process trade |
 | One market's data fails | Markets run separately, and a failed scan can't stop stop-loss checks |

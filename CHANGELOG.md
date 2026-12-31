@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: paper trading on by itself, realistic defaults and saved setups
+- **Paper trading starts by itself**, in Stocks (in automatic mode) and the Scanner. After this update each is turned on once. A halt or "off" that you choose later stays, through restarts too. Real money still starts off and in approval mode.
+- **Paper trading no longer stops itself for good.** Passing the overall fall limit gives a warning, in Stocks and in each Scanner style. The daily loss limit still pauses new trades until the next session. Damaged trade records still stop paper Stocks trading, now with an alert. Real money keeps every halt.
+- One paper trade that waits for you to confirm a split no longer holds up the others.
+- **Reset to defaults** on the Dashboard: realistic limits for ₹30,000 in total. A new installation starts with them. Limits you saved before are kept until you press it.
+- **Up to five setups of your own:** save the paper limits in use under a name, and switch, replace or delete them. Before a switch you see every number that will change. It passes the same checks as Save and never touches real money.
+- Limits that are too high for the capital are explained beside their own field, with the highest amount allowed. "Risk per trade" now says that it is the most you plan to lose, not the money used.
+- The Options tab uses plain words, starts at one lot and a 40% chance of profit, and keeps your last numbers.
+
 ## Unreleased: options bought for the day, a ₹30,000 setup, and a replay of past option sessions
 - New Scanner style, on paper only: it buys one Nifty option when the index breaks through the strike with the most open contracts and sellers there are leaving. Target: the next such strike. Stop: back behind the level, or 25% below the option's highest price. Always sold by 3:10 PM, never bought on expiry day. It is on by default, and trades once the Scanner's paper trading is on.
 - **It lost money on past prices**, like every other way of trading options that was tried. `docs/OPTIONS_REPLAY.md` has the results, how large traders set targets and stops, and which data is free.

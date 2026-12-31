@@ -237,7 +237,7 @@ def build_candidates(chain, spot, view, max_width_steps=4):
 def analyze(chain: list[dict], spot: float, dte_days: float, lot_size: int, view: str = "neutral",
             conviction: float = 0.0, max_risk: float = 5000.0, lots: int = 1, min_oi: int = 1000,
             max_spread_pct: float = 6.0, min_pop: float = 0.30, top_n: int = 6) -> dict:
-    notes = ["POP/EV use a lognormal model on ATM IV; EV is after estimated charges.",
+    notes = ["The chance of profit and the average result come from a standard price model, not from past trades. The average result is after estimated charges.",
              "Conviction tilts drift by up to 0.3 expected-moves — an assumption, not a calibrated probability.",
              "Analysis only: no orders are placed."]
     if not chain or spot <= 0 or lot_size <= 0:

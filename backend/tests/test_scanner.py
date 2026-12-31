@@ -697,16 +697,15 @@ def test_a_held_stock_without_a_month_end_price_is_kept(world):
     assert "S59" not in world.scanner.store.get("monthly")["best"] and not world.trades(symbol="S59")[0]["exit_reason"]
 
 
-def test_daily_loss_and_drawdown_stop_new_trades_in_that_style_only(world):
+def test_a_daily_loss_stops_that_style_for_the_day_and_a_large_fall_only_warns(world):
     trades = bought(world)
     for t in trades:
         world.feeds["IN"].live[t["key"]]["price"] = t["entry"] * 0.5
     world.cycle("2027-02-01T10:30:00+05:30")
     s = world.scanner
-    assert s._blocked("MONTHLY", "2027-02-01") == "Stopped at its drawdown limit"
+    assert "drawdown:MONTHLY" in [a["code"] for a in s.store.all("SELECT * FROM alerts WHERE level='WARN'")]
     assert s.store.get("locked:MONTHLY") == "2027-02-01" and s._blocked("INTRADAY", "2027-02-01") is None
-    s.clear_halt()
-    assert s._blocked("MONTHLY", "2027-02-01") == "Daily loss limit reached"
+    assert s.is_on and not s.halted and s._blocked("MONTHLY", "2027-02-01") == "Daily loss limit reached"
     assert s._blocked("MONTHLY", "2027-02-02") is None and s.pnl("MONTHLY") < -10_000
 
 

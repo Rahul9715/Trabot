@@ -4,6 +4,7 @@ import {StopLossPanel} from './StopLoss.jsx';
 import {ResearchPanels} from './Research.jsx';
 import {History} from './History.jsx';
 import {Health} from './Health.jsx';
+import {Setups} from './Setups.jsx';
 import {Considered} from './Considered.jsx';
 import {LivePanel,SettingsPanel,StockControls,useStockActions} from './Stocks.jsx';
 import {ScannerControls,ScannerLimits,useScannerActions} from './Scanner.jsx';
@@ -54,11 +55,11 @@ function stockDesk(d){
 }
 function scanner(d){
   const label=Object.fromEntries(d.styles.map(s=>[s.id,s.label]));
-  const stopped=d.styles.filter(s=>s.stopped).map(s=>s.label),trading=d.styles.filter(s=>d.settings[s.id].trade).map(s=>s.label);
+  const trading=d.styles.filter(s=>d.settings[s.id].trade).map(s=>s.label);
   const row=t=>({key:t.id,symbol:t.symbol,desk:label[t.style],what:what(t),cur:currency(t.market),entry:t.entry,pnl:t.pnl,pnlCur:'INR'});
   return {id:'scanner',tab:'scanner',real:false,title:'Scanner',on:d.on,halted:d.halted,alerts:d.alerts,
     limits:[`${d.styles.length} separate practice accounts, one for each style. ${trading.length?`Trading: ${trading.join(', ')}`:'All of them only list setups'}. A style stops for the day after losing ${rs(d.settings.daily_loss_limit)}.`],capitalTotal:d.settings.capital,capitalEach:true,mode:'Trades by itself',
-    pnl:sum(d.styles.map(s=>s.pnl)),day:sum(d.styles.map(s=>s.day_pnl)),notes:stopped.length?[`Stopped after losses: ${stopped.join(', ')}.`]:[],
+    pnl:sum(d.styles.map(s=>s.pnl)),day:sum(d.styles.map(s=>s.day_pnl)),notes:[],
     open:d.open.map(t=>({...row(t),last:t.mark,at:t.mark_at,stop:t.stop,target:t.target,goal:t.goal,state:t.frozen?'Needs your answer':t.exit_reason?'Closing at the next live price':''})),
     waiting:(d.on&&!d.halted?d.styles:[]).flatMap(s=>s.setups.filter(x=>x.status==='WAITING').map(x=>({key:x.id,symbol:x.symbol,desk:s.label,why:x.why,cur:currency(x.market),price:x.price,status:'Waiting for its price'}))),
     closed:d.closed};
@@ -137,6 +138,7 @@ export function Dashboard({call,status,refresh,setTab,setError,setNotice}){
       <ScannerBook d={raw.scan} call={call} load={reload}/>
 
       <h2 className="group-title" id="limits">Limits</h2>
+      <Setups call={call} reload={reload} styles={raw.scan.styles} watch={JSON.stringify([raw.books.at(-1).settings,raw.scan.settings])}/>
       {raw.books.map(b=><div key={b.mode} id={'limits-stocks'+b.mode}><StockLimits d={b} call={call} load={reload}/></div>)}
       <StopLossPanel books={status.stop_losses} call={call} refresh={reload}/>
       <div id="limits-scanner"><ScannerBookLimits d={raw.scan} call={call} load={reload}/></div>

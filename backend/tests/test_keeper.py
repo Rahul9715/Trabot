@@ -97,14 +97,14 @@ def test_intelligence_is_faster_around_trading_hours(monkeypatch, hour, minute, 
     assert keeper.refresh_seconds(at) == 3000
 
 
-def test_the_app_starts_the_feed_and_the_news_without_any_desk_switched_on(monkeypatch):
+def test_the_app_starts_the_feed_the_news_and_paper_trading_only(monkeypatch):
     from fastapi.testclient import TestClient
     steps = []
     monkeypatch.setattr(main.stocks_api, "start", lambda: None)
     monkeypatch.setattr(main.scanner_api, "start", lambda: None)
     monkeypatch.setattr(keeper.Keeper, "_run", lambda self, step: steps.append(step.__name__))
     with TestClient(main.app) as c:
-        assert not any(d["on"] for d in c.get("/api/status").json()["desks"])
+        assert [(d["book"], d["on"]) for d in c.get("/api/status").json()["desks"]] == [("PAPER", True)] * 2
     assert sorted(steps) == ["keep_feed", "keep_intelligence"]
 
 

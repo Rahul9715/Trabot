@@ -171,7 +171,7 @@ def test_cash_limits_the_option():
     assert isinstance(rules.buy_option([], 25_600, 1, 65, 5_000, 20_000), str)
 
 
-def test_daily_loss_and_drawdown_stop_it(world):  # noqa: F811
+def test_a_daily_loss_stops_it_for_the_day_and_a_large_fall_warns(world):  # noqa: F811
     t = broken(ready(world))[0]
     option(world, t, 100)
     world.cycle("2027-02-01T11:00:00+05:30", times=2)
@@ -179,7 +179,8 @@ def test_daily_loss_and_drawdown_stop_it(world):  # noqa: F811
     assert world.scanner.store.get(f"locked:{OPTION_DAY}") == "2027-02-01"
     world.scanner.store.run("UPDATE paper_trades SET pnl=-6500")
     world.cycle("2027-02-01T11:01:00+05:30")
-    assert "below its best" in world.scanner.store.get(f"stopped:{OPTION_DAY}")
+    alert = world.scanner.store.one("SELECT * FROM alerts WHERE code=?", f"drawdown:{OPTION_DAY}")
+    assert "below its best" in alert["message"] and alert["level"] == "WARN" and world.scanner.is_on
 
 
 # ── the first trades ─────────────────────────────────────────────────────────

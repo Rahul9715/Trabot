@@ -58,11 +58,12 @@ class ScannerSettings(BaseModel):
         for name in STYLES:
             if self.style(name).risk_per_trade > MAX_RISK_SHARE[name] * self.capital:
                 raise ValueError(f"{LABELS[name]}: risk per trade can't be more than "
-                                 f"{MAX_RISK_SHARE[name]:.0%} of capital")
+                                 f"₹{MAX_RISK_SHARE[name] * self.capital:,.0f}, which is {MAX_RISK_SHARE[name]:.0%} of "
+                                 f"the ₹{self.capital:,.0f} capital for each style")
         if self.daily_loss_limit > self.max_drawdown:
-            raise ValueError("The daily loss limit can't be more than the maximum drawdown")
+            raise ValueError("The daily loss limit can't be more than the fall you are warned about")
         if self.max_drawdown > 0.3 * self.capital:
-            raise ValueError("The maximum drawdown can't be more than 30% of capital")
+            raise ValueError(f"The fall you are warned about can't be more than ₹{0.3 * self.capital:,.0f}, which is 30% of capital")
         return self
 
     def style(self, name: str) -> StyleSettings:

@@ -18,7 +18,7 @@ const EVIDENCE={
   OPTIONS:'Lost money on Nifty from 2022 to 2026, about ₹190 a trade. One lot needs about ₹35,000. Not tested on stock options.',
   OPTION_DAY:'Lost money on past prices: about ₹190 a trade on Nifty from 2022 to 2026, with 30% of trades won. It is here to collect practice results, not because it is expected to earn.',
 };
-const FIELDS=[['risk_per_trade','Risk per trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
+const FIELDS=[['risk_per_trade','Most you plan to lose on one trade (₹, before costs)',100],['max_positions','Max open trades',1],['max_entries_per_day','Max new trades per day',1]];
 
 function what(t){
   if(!t.legs) return `${t.direction>0?'Bought':'Sold short'} ${t.qty}`;
@@ -40,7 +40,6 @@ export function useScannerActions(call,load){
 }
 
 export function ScannerControls({d,act,busy,children}){
-  const stopped=d.halted||d.styles.some(s=>s.stopped);
   return <section className="panel">
       <div className="control-row">
         <div>
@@ -50,7 +49,7 @@ export function ScannerControls({d,act,busy,children}){
             :'The scanner still lists setups. No new trades are opened.'}</p>
         </div>
         <div className="actions">
-          {stopped&&<button disabled={busy} onClick={()=>act('/halt/clear',{},'Cleared.')}>{d.halted?'Clear halt':'Restart stopped styles'}</button>}
+          {d.halted&&<button disabled={busy} onClick={()=>act('/halt/clear',{},'Cleared.')}>Clear halt</button>}
           {!d.halted&&<button className={d.on?'secondary':''} disabled={busy} onClick={()=>act('/switch',{on:!d.on},d.on?'Paper trading is off.':'Paper trading is on.')}>{d.on?'Turn off':'Turn on'}</button>}
           {!d.halted&&<button className="danger" disabled={busy} onClick={()=>act('/halt',{},'Halted. No new trades will be opened.')}>Halt now</button>}
         </div>
@@ -92,7 +91,7 @@ export function ScannerTab({call}){
       <div className="kv"><span>Result after costs</span><b className={tone(s.pnl)}>{rupees(s.pnl)}</b></div>
       <div className="kv"><span>Since last close</span><b className={tone(s.day_pnl)}>{rupees(s.day_pnl)}</b></div>
       <div className="kv"><span>Closed trades</span><b>{s.closed?`${s.closed} (${s.won} won)`:0}</b></div>
-      <div className="kv"><span>Trading</span><b>{s.stopped?'Stopped':s.locked_today?'Locked today':d.settings[s.id].trade?'Allowed':'List only'}</b></div>
+      <div className="kv"><span>Trading</span><b>{s.locked_today?'Locked today':d.settings[s.id].trade?'Allowed':'List only'}</b></div>
       <p className="muted scan-evidence">{EVIDENCE[s.id]}</p>
     </section>)}</div>
 
@@ -141,22 +140,36 @@ function SplitForm({t,act,busy}){
 
 export function ScannerLimits({d,send,busy}){
   const form=useEdits(d.settings);
-  const field=(style,k,label,step,help)=><NumberField key={k} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
+  const capital=Number(form.get(null,'capital')),fall=Number(form.get(null,'max_drawdown'));
+  const shareOf=(style,k)=>k==='risk_per_trade'?d.max_risk_share[style]:k==='max_drawdown'?0.3:null;
+  const high=(style,k)=>Number(form.get(style,k))>shareOf(style,k)*capital;
+  const tooHigh=[[null,'max_drawdown'],...d.styles.map(x=>[x.id,'risk_per_trade'])].filter(([style,k])=>high(style,k));
+  function fit(){
+    for(const [style,k] of tooHigh) form.set(style,k,Math.floor(shareOf(style,k)*capital));
+    if(Number(form.get(null,'daily_loss_limit'))>0.3*capital) form.set(null,'daily_loss_limit',Math.floor(0.3*capital));
+  }
+  const problem=(style,k)=>{
+    const v=Number(form.get(style,k)),share=shareOf(style,k);
+    if(share&&high(style,k)) return `Too high for this capital. Enter ₹${Math.floor(share*capital).toLocaleString('en-IN')} or less (${share*100}%).`;
+    return k==='daily_loss_limit'&&v>fall?'This can’t be more than the fall you are warned about.':null;
+  };
+  const field=(style,k,label,step,help)=><NumberField key={k} problem={problem(style,k)} label={label} step={step} value={form.get(style,k)} onChange={v=>form.set(style,k,v)} help={help}/>;
   return <section className="panel">
     <div className="panel-title"><span>Scanner limits</span></div>
     <p className="muted">Each style has its own paper account, so you can compare them fairly.</p>
     <div className="config-grid">
       {field(null,'capital','Paper capital for each style (₹)',1000)}
       {field(null,'daily_loss_limit','Stop a style for the day after losing (₹)',500)}
-      {field(null,'max_drawdown','Stop a style after falling this far from its best (₹). Monthly picks stop at 45% instead',500)}
+      {field(null,'max_drawdown','Warn when a style falls this far from its best (₹). Paper trading goes on. For monthly picks it is 45%',500)}
     </div>
     <div className="scan-styles">{d.styles.map(({id,label})=>{
       const over=Number(form.get(id,'risk_per_trade'))>Number(form.get(null,'daily_loss_limit'));
-      const help=[id==='OPTIONS'&&'One Nifty spread can lose about ₹5,000, so a smaller amount finds few or no trades.',id==='OPTION_DAY'&&'The planned loss of one Nifty lot is usually ₹1,000 to ₹3,500. A fast move can lose more.',over&&'One full loss passes the daily limit, so this style then stops for the day.'].filter(Boolean).join(' ');
+      const help=[id==='OPTIONS'?'For an option spread this is the whole price paid, because all of it can be lost.':id==='OPTION_DAY'?'':'The loss if the stop is hit, not the money used in the trade.',id==='OPTIONS'&&'One Nifty spread can lose about ₹5,000, so a smaller amount finds few or no trades.',id==='OPTION_DAY'&&'The planned loss of one Nifty lot is usually ₹1,000 to ₹3,500. A fast move can lose more.',over&&'One full loss passes the daily limit, so this style then stops for the day.'].filter(Boolean).join(' ');
       return <fieldset key={id} className="stock-fieldset"><legend>{label}</legend>
       <label className="toggle-row"><input type="checkbox" checked={form.get(id,'trade')} onChange={e=>form.set(id,'trade',e.target.checked)}/> <span>Paper trade these setups</span></label>
       {FIELDS.map(([k,name,step])=>field(id,k,name,step,k==='risk_per_trade'?help:null))}
     </fieldset>})}</div>
+    {tooHigh.length>0&&capital>=10000&&<p className="small">{tooHigh.length} limit{tooHigh.length===1?' is':'s are'} too high for ₹{capital.toLocaleString('en-IN')} of capital. <button className="secondary" onClick={fit}>Lower them to fit</button></p>}
     <SaveBar form={form} busy={busy} send={send} done="Limits saved."/>
   </section>;
 }

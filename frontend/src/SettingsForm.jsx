@@ -22,8 +22,9 @@ export const number=v=>String(v).trim()===''?null:Number(v);
 const numbers=edits=>Object.fromEntries(Object.entries(edits).map(([k,v])=>[k,v&&typeof v==='object'&&!Array.isArray(v)?numbers(v):typeof v==='string'&&!TEXT.has(k)?number(v):v]));
 const TEXT=new Set(['strategy','universe','symbols','mode']);
 
-export function NumberField({label,value,onChange,step,help}){
-  return <div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} onChange={e=>onChange(e.target.value)}/></label>{help&&<span className="small">{help}</span>}</div>;
+// problem: why the server will refuse this value, shown beside the field it is about.
+export function NumberField({label,value,onChange,step,help,problem}){
+  return <div className="config-field"><label>{label}<input type="number" min="0" step={step} value={value} aria-invalid={!!problem} onChange={e=>onChange(e.target.value)}/></label>{problem&&<span className="small red" role="alert">{problem}</span>}{help&&<span className="small">{help}</span>}</div>;
 }
 
 export function Result({result}){
