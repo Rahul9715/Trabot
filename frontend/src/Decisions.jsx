@@ -51,9 +51,9 @@ export function DecisionsTab({call}){
 
     {skips.length>0&&<section className="panel">
       <div className="panel-title"><span>Why trades were skipped, and how they turned out</span></div>
-      <Reasons rows={d.reasons} followed={d.followed}/>
-      <p className="muted small">{d.followed?'Every potential trade is followed to its end, whether or not Trabot took it. Results are after costs, as a share of the money in the trade. Open trades count at their latest price. They are pretend results: a real trade can end differently.'
-        :'Results of skipped option trades can\'t be worked out, because there are no past option prices with both a buying and a selling price.'}</p>
+      <Reasons rows={d.reasons}/>
+      <p className="muted small">{/^OPTION/.test(source)?`Options that weren't bought are followed on live prices, as if they had been, without your limits. That needs Trabot running and usable prices at the time${source==='OPTIONS'?', and of the setups that are only listed the best 10 a day are followed':''}. Results are after costs, as a share of the money paid. Older ones can't be worked out, because past option prices have no buying and selling price.`
+        :'Every potential trade is followed to its end, whether or not Trabot took it. Results are after costs, as a share of the money in the trade. Open trades count at their latest price. They are pretend results: a real trade can end differently.'}</p>
     </section>}
 
     {d.lessons&&<Lessons x={d.lessons}/>}
@@ -95,18 +95,18 @@ function DayChart({days}){
   </div>;
 }
 
-function Reasons({rows,followed}){
+function Reasons({rows}){
   const most=Math.max(...rows.map(r=>r.found)),widest=Math.max(0.01,...rows.map(r=>Math.abs(r.average||0)));
-  return <div className="table-wrap"><table className="reasons"><thead><tr><th>Reason</th><th>Trades</th>{followed&&<><th>Average result if traded</th><th>What it says so far</th></>}</tr></thead>
+  return <div className="table-wrap"><table className="reasons"><thead><tr><th>Reason</th><th>Trades</th><th>Average result if traded</th><th>What it says so far</th></tr></thead>
     <tbody>{rows.filter(r=>r.code!=='WAITING').map(r=><tr key={r.code}>
       <td>{r.code==='TAKEN'?<b>Traded, for comparison</b>:r.label}</td>
       <td><div className="count-bar"><i className={r.code==='TAKEN'?'taken':'skipped'} style={{width:`${70*r.found/most}%`}}/><span>{r.found}</span></div></td>
-      {followed&&<><td>{r.average==null?<span className="muted">–</span>:<div className="result-bar" title={`${plural(r.followed,'trade')}, ${r.won} in profit`}>
+      <td>{r.average==null?<span className="muted">–</span>:<div className="result-bar" title={`${plural(r.followed,'trade')}, ${r.won} in profit`}>
         <div className="half left">{r.average<0&&<i style={{width:`${100*-r.average/widest}%`}}/>}</div><div className="half right">{r.average>=0&&<i style={{width:`${100*r.average/widest}%`}}/>}</div>
         <span>{pct(r.average)}</span></div>}</td>
       <td className="small">{r.followed===0?<span className="muted">None has started yet</span>
         :<>{r.won} of {r.followed} in profit{r.open?`, ${r.open} still open`:''}.{' '}{!r.enough?<span className="muted">Too few to judge.</span>
-          :r.code==='TAKEN'?'':r.average<0?'Skipping them has avoided losses so far.':'Skipping them has missed gains so far.'}</>}</td></>}
+          :r.code==='TAKEN'?'':r.average<0?'Skipping them has avoided losses so far.':'Skipping them has missed gains so far.'}</>}</td>
     </tr>)}</tbody></table></div>;
 }
 

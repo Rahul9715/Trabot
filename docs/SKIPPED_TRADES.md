@@ -50,7 +50,12 @@ skip trades that bet on a fall (intraday, options). It starts with nothing learn
 
 ## Which result counts
 A trade that was really made counts with its own result after costs. Skipped trades, and trades you closed yourself, count
-with the result worked out from prices. Skipped options have no result, so options learn from their paper trades alone.
+with the result worked out from prices. A skipped option counts with what following it on live prices gave.
+
+**Options:** past option prices have no bid or ask, so an option that isn't bought is followed on live prices from the moment it could
+have been bought: same entry, stop, target and costs, but without your limits. It never counts as money. This needs Trabot running and
+a usable price at the time. Of the option setups that are only listed, the 10 best a day are followed, and they don't teach anything,
+because only Nifty is traded. Options skipped before this was added stay without a result.
 All paper trades are kept in `stocks.db` and `scanner.db`. They survive restarts and updates, nothing deletes them, and the
 server backs them up twice a day.
 
